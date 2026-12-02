@@ -13,7 +13,7 @@ import type { DiffPalette } from './diff-palettes'
 import { DIFF_PALETTES, DIFFS_TEXT, paletteOptions } from './diff-palettes'
 import { drawDraft, isDraftLang } from './draft'
 import type { AskButton, DetailsFold, HandoffCard, RunButton, RunTarget, SlashCommand } from './handoff'
-import { HANDOFF_FORMAT, HANDOFF_SAMPLE, HANDOFF_TOOL, HANDOFF_TOOL_SPEC, cardGlyph, drawHandoff, drawnHandoff, explainPrompt, handoffLast, isHandoffLang, toolHandoff } from './handoff'
+import { HANDOFF_SAMPLE, HANDOFF_TOOL, HANDOFF_TOOL_SPEC, cardGlyph, drawHandoff, drawnHandoff, explainPrompt, handoffLast, isHandoffLang, toolHandoff } from './handoff'
 import type { RunMark, TurnWindow } from '../types'
 import { closeWindow, isStep, openWindow, stepTexts, toolInWindow } from './turns'
 import { renderLine } from './render-log'
@@ -988,7 +988,7 @@ export const register: Register = (on, options) => {
     })
     on('tool.call', { tool: HANDOFF_TOOL }, async (_$, e) => {
       const handoff = toolHandoff(e)
-      if (!handoff.ok) return { deny: [...handoff.problems.map(problem => `handoff: ${problem}`), `handoff: nothing was shown; call it again with the problems fixed (${HANDOFF_FORMAT} for terminal commands)`].join('\n') }
+      if (!handoff.ok) return { deny: [...handoff.problems.map(problem => `handoff: ${problem}`), `handoff: nothing was shown; call it again with the problems fixed`].join('\n') }
       return { result: 'Shown to the user as a card at this point of your reply, with a copy button, a button that asks you to explain it, and a run button for session "here" entries. Do not repeat the command.' }
     })
   }

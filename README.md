@@ -267,7 +267,7 @@ The line that closes a turn keeps Claude Code's word and colors the duration: `‚
 
 ### Hand-off cards
 
-Fork addition. When Claude needs you to type a Claude Code input yourself (`/reload-plugins`, `/add-dir <folder>`), it calls the `handoff` tool, which prismantis registers (`mcp__prismantis__handoff`) and answers itself, so it never asks for permission. Each entry gives the `command`, the `session` it is typed in (`here` or `other`) and its `purpose`, with optional `expect`, `failure` and `details`. `purpose`, `expect` and `failure` are one line of at most 60 characters each. A malformed hand-off is never drawn as a card: the call is refused with what to fix, its row stays Claude Code's own, and the refusal asks Claude to call again. The card draws where the tool was called:
+Fork addition. When Claude needs you to run a command yourself, a Claude Code input (`/reload-plugins`, `/add-dir <folder>`) or a terminal command (one that needs sudo or a login), it calls the `handoff` tool, which prismantis registers (`mcp__prismantis__handoff`) and answers itself, so it never asks for permission. Each entry gives the `command`, its `kind` (`claude` for the Claude Code prompt, `terminal` for a shell) and its `purpose`, with optional `expect`, `failure` and `details`; a `claude` entry also gives the `session` it is typed in (`here` or `other`), a `terminal` entry none. A Claude Code input is one line starting with `/`; a terminal command may span several lines, heredocs included, and is copied exactly as given. `purpose`, `expect` and `failure` are one line of at most 60 characters each. A malformed hand-off is never drawn as a card: the call is refused with what to fix, its row stays Claude Code's own, and the refusal asks Claude to call again. The card draws where the tool was called:
 
 - each command sits under its badge (`Claude Command` or `Terminal`), indented `handoffIndent` columns (`handoffLayout` `column` puts the badge in its own column instead), after a dim `‚ùØ` or `$` (`handoffPrompt`), highlighted like code (`handoffHighlight`), on a band that runs to the card's right edge (`handoffBand`, needs a preset theme);
 - under it, dim labels `why`, `expect` and `error`, the expect text in the theme's diff green and the error text in its diff red; `details` folds under a show details button;
@@ -276,7 +276,7 @@ Fork addition. When Claude needs you to type a Claude Code input yourself (`/rel
 
 Use the same kind of glyph for `runIcon`, `explainIcon` and `copyIcon`: a terminal may draw a Nerd Font icon wider than a plain character, which makes the gaps look uneven.
 
-Terminal commands still go in a ` ```handoff ` block, which draws as the same card:
+A ` ```handoff ` block, the format from before the tool, draws as the same card:
 
 ````
 ```handoff
