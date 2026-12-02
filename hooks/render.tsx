@@ -739,7 +739,7 @@ const shellLine = (style: Style, line: string): Segment[] => {
   return shellSegments(style, line)
 }
 
-const shellSegments = (style: Style, line: string, room?: number): Segment[] => {
+export const shellSegments = (style: Style, line: string, room?: number): Segment[] => {
   const t = style.theme
   let seenCommand = false
   const colorOf = (p: string): string | undefined => {
@@ -3374,17 +3374,22 @@ const foldBudget = (heights: number[], limit: number, whole: (i: number) => bool
   return { keep, hidden: total - keep.reduce((sum, k) => sum + k, 0) }
 }
 
+export const foldRows = (rows: string[], columns: number, limit: number): { wrapped: string[][]; keep: number[]; hidden: number } | null => {
+  const wrapped = rows.map(row => wrapText(row, columns))
+  const budget = foldBudget(wrapped.map(lines => lines.length), limit, () => false)
+  return budget === null ? null : { wrapped, ...budget }
+}
+
 export const foldPlainPrompt = (style: Style, typed: string, stamp: string, columns: number): { text: string; hidden: number } | null => {
   if (style.promptFold === null) return null
   const rows = plainPromptRows(typed, stamp)
-  const wrapped = rows.map(row => wrapText(row, columns))
-  const budget = foldBudget(wrapped.map(lines => lines.length), style.promptFold, () => false)
-  if (budget === null) return null
+  const folded = foldRows(rows, columns, style.promptFold)
+  if (folded === null) return null
   const kept = rows.flatMap((row, i) => {
-    const keep = budget.keep[i]!
-    return keep === 0 ? [] : [cutRow(wrapped[i]!, keep, row)]
+    const keep = folded.keep[i]!
+    return keep === 0 ? [] : [cutRow(folded.wrapped[i]!, keep, row)]
   })
-  return { text: kept.join('\n'), hidden: budget.hidden }
+  return { text: kept.join('\n'), hidden: folded.hidden }
 }
 
 const drawnAsPicture = (style: Style, block: Extract<Block, { kind: 'code' }>): boolean => {

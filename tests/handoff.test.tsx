@@ -1,7 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HANDOFF_FORMAT, handoffLast, parseHandoff } from '../hooks/handoff'
+import { explainPrompt, foldedCommand, HANDOFF_FORMAT, HANDOFF_TOOL, SHORT_FIELD, handoffLast, parseHandoff, toolHandoff } from '../hooks/handoff'
 import { parse } from '../hooks/markdown'
+import { resolveStyle } from '../hooks/theme'
+import { DEFAULTS } from './manifest-defaults'
 import { labelled } from './buttons'
 import { recordCopies, recordToasts } from './clipboard-env'
 
@@ -95,16 +97,17 @@ const mount = () => ({
   surface: 'terminal' as const,
 })
 
-test('a reply draws one hand-off card at its end, Claude Code inputs first, each entry with its own copy icon', { options: { copyIcon: '' } }, async ($, on) => {
+test('a reply draws one hand-off card at its end, its entries in the order written, each with its own copy icon', { options: { copyIcon: '' } }, async ($, on) => {
   const copies = recordCopies(on)
   recordToasts(on)
   const ui = await $.ui.mount(mount())
   const texts = (await ui.findAll({ type: 'Text' })).map(node => node.text)
   const at = (pattern: RegExp) => texts.findIndex(text => pattern.test(text ?? ''))
-  expect(at(/^Claude Code$/)).toBeGreaterThan(at(/^Done with the edit\.$/))
-  expect(at(/^Claude Code$/)).toBeLessThan(at(/^Terminal$/))
+  expect(at(/^Terminal$/)).toBeGreaterThan(at(/^Done with the edit\.$/))
+  expect(at(/^Terminal$/)).toBeLessThan(at(/^Claude Command$/))
   expect(at(/^For you to run$/)).toBe(-1)
-  expect(at(/expect: gum --version prints a version/)).toBeGreaterThan(-1)
+  expect(at(/^expect$/)).toBeGreaterThan(-1)
+  expect(at(/^gum --version prints a version$/)).toBeGreaterThan(at(/^expect$/))
   expect(texts.some(text => /✗ handoff/.test(text ?? ''))).toBe(false)
   const icons = (await ui.findAll({ type: 'Button' })).filter(button => button.props.label === 'copy')
   expect(icons).toHaveLength(3)
@@ -112,7 +115,9 @@ test('a reply draws one hand-off card at its end, Claude Code inputs first, each
   expect((await ui.findAll({ type: 'Button' })).map(button => button.props.label)).not.toContain('⧉ source')
   await ui.press({ key: 'b1.copy0' })
   await ui.press({ key: 'b1.copy1' })
-  expect(copies).toEqual(['/reload-plugins', 'sudo apt install gum'])
+  expect(copies).toEqual(['sudo apt install gum', '/reload-plugins'])
+  await ui.press({ key: 'b1.all' })
+  expect(copies.at(-1)).toBe('sudo apt install gum\n/reload-plugins\nls -la ~/x')
   await ui.unmount()
 })
 
@@ -143,7 +148,7 @@ test('a block with any problem is not drawn as a card: it stays code, under a re
   recordCopies(on)
   const broken = '```handoff\n/plugin marketplace remove claude-plugin-meta\n/reload-plugins\n```'
   const ui = await $.ui.mount({ ...mount(), props: { text: broken, isFirstOfReply: true } })
-  expect(await ui.find({ type: 'Text', text: /^Claude Code$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Claude Command$/ })).toBeUndefined()
   const note = await ui.find({ type: 'Text', text: /✗ handoff: line 1 is outside any entry: \/plugin marketplace remove claude-plugin-meta/ })
   expect(note?.text).toContain(`✗ handoff: not drawn as a card; ${HANDOFF_FORMAT}`)
   expect(await ui.find({ type: 'Text', text: /\/reload-plugins/ })).toBeTruthy()
@@ -154,7 +159,7 @@ test('a block with any problem is not drawn as a card: it stays code, under a re
 test('one bad entry rejects the whole card, valid entries included', async $ => {
   const mixed = '```handoff\nCLAUDE: /reload-plugins\n  # loads the change\nCMD: /add-dir ~/x\n  # miskeyed\n```'
   const ui = await $.ui.mount({ ...mount(), props: { text: mixed, isFirstOfReply: true } })
-  expect(await ui.find({ type: 'Text', text: /^Claude Code$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Claude Command$/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /✗ handoff: CMD: \/add-dir ~\/x is a slash command: key it CLAUDE:/ })).toBeTruthy()
   await ui.unmount()
 })
@@ -186,7 +191,266 @@ test('hover copy buttons still leave each hand-off entry its own visible copy bu
 
 test('handoff off leaves hand-off blocks as code where they were written', { options: { handoff: false } }, async $ => {
   const ui = await $.ui.mount(mount())
-  expect(await ui.find({ type: 'Text', text: /^Claude Code$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Claude Command$/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /handoff/ })).toBeTruthy()
   await ui.unmount()
+})
+
+const RELOAD = { command: '/reload-plugins', session: 'here', purpose: 'loads the edited note', expect: 'display-hint reloads', failure: 'the plugin has an error; check /plugin' }
+
+test('the handoff tool takes Claude Code inputs with their purpose, and expect, failure and details when given', () => {
+  expect(toolHandoff({ entries: [RELOAD, { command: '/login', session: 'other', purpose: 'signs you in', details: 'A browser opens.\nSign in there.' }] })).toEqual({
+    ok: true,
+    entries: [
+      { key: 'CLAUDE', command: '/reload-plugins', notes: [], fields: { why: 'loads the edited note', expect: 'display-hint reloads', failure: 'the plugin has an error; check /plugin' }, session: 'here' },
+      { key: 'CLAUDE', command: '/login', notes: [], fields: { why: 'signs you in', details: 'A browser opens.\nSign in there.' }, session: 'other' },
+    ],
+  })
+})
+
+test('the handoff tool names every problem of its input, never drops an entry silently', () => {
+  expect(toolHandoff({})).toEqual({ ok: false, problems: ['entries must be a non-empty array'] })
+  expect(toolHandoff({ entries: [] })).toEqual({ ok: false, problems: ['entries must be a non-empty array'] })
+  expect(toolHandoff({ entries: [{ ...RELOAD, command: 'sudo apt install gum' }, { command: '/login', why: 'x', expect: 3 }, 'x', { ...RELOAD, session: 'there' }] })).toEqual({
+    ok: false,
+    problems: [
+      'entries[0].command sudo apt install gum is not a Claude Code input: it must start with / (a shell command goes in a ```handoff block with CMD:)',
+      'entries[1].why is not a field (use command, session, purpose, expect, failure, details)',
+      'entries[1].session is missing or empty',
+      'entries[1].purpose is missing or empty',
+      'entries[1].expect is not text',
+      'entries[2] is not an object',
+      'entries[3].session there is not one of here, other',
+    ],
+  })
+  expect(toolHandoff({ entries: [{ ...RELOAD, command: '/a\n/b' }] })).toEqual({ ok: false, problems: ['entries[0].command is more than one line'] })
+})
+
+test(`purpose, expect and failure are refused past ${SHORT_FIELD} characters or one line, pointing at details`, () => {
+  const long = 'x'.repeat(SHORT_FIELD + 1)
+  expect(toolHandoff({ entries: [{ ...RELOAD, purpose: 'x'.repeat(SHORT_FIELD) }] }).ok).toBe(true)
+  expect(toolHandoff({ entries: [{ ...RELOAD, purpose: long, failure: 'two\nlines' }] })).toEqual({
+    ok: false,
+    problems: [
+      `entries[0].purpose has ${SHORT_FIELD + 1} characters, over ${SHORT_FIELD}: shorten it, put the rest in details`,
+      'entries[0].failure is more than one line: keep it to one, put the rest in details',
+    ],
+  })
+  expect(toolHandoff({ entries: [{ ...RELOAD, details: 'y'.repeat(500) }] }).ok).toBe(true)
+})
+
+test('a handoff tool call is answered by prismantis; a bad one is refused with what to fix', async $ => {
+  const done = await $.tool.call({ tool: HANDOFF_TOOL, entries: [RELOAD] } as never)
+  expect(done.deny).toBeUndefined()
+  expect(String(done.result)).toMatch(/Do not repeat the command/)
+  const refused = await $.tool.call({ tool: HANDOFF_TOOL, entries: [{ ...RELOAD, command: 'ls' }] } as never)
+  expect(refused.deny).toMatch(/^handoff: entries\[0\]\.command ls is not a Claude Code input/)
+  expect(refused.deny).toMatch(/call it again with the problems fixed/)
+})
+
+type RowAsk = { surface?: 'terminal' | 'desktop'; id?: string; component?: 'ToolUse' | 'ToolResult'; isErrored?: boolean }
+
+const handoffRow = (input: unknown, { surface = 'terminal', id = 'h-1', component = 'ToolUse', isErrored = false }: RowAsk = {}) => ({
+  plugin: 'prismantis',
+  surface,
+  viewport: { columns: 100, rows: 40 },
+  component,
+  props: { tool_use_id: id, tool: HANDOFF_TOOL, input, output: 'ok', isRunning: false, isErrored, isInterrupted: false },
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  const row = (input: unknown, component: 'ToolUse' | 'ToolResult' = 'ToolUse', isErrored = false) => handoffRow(input, { surface, component, isErrored })
+
+  test(`${surface}: a handoff tool call draws the card where it was called, with its run and copy marks`, async ($, on) => {
+    const ran: { command: string; args: string }[] = []
+    on('command.run', (_$, e) => {
+      ran.push({ command: e.command, args: e.args })
+      return { text: '' }
+    })
+    const copies = recordCopies(on)
+    recordToasts(on)
+    const ui = await $.ui.mount(row({ entries: [RELOAD] }) as never)
+    expect(await ui.find({ type: 'Text', text: /^Claude Command$/ })).toBeTruthy()
+    for (const label of ['why', 'expect', 'error']) expect(await ui.find({ type: 'Text', text: new RegExp(`^${label}$`) })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^display-hint reloads$/ })).toBeTruthy()
+    await ui.press({ key: 'hh-1.run0' })
+    expect(ran).toEqual([{ command: 'reload-plugins', args: '' }])
+    await ui.press({ key: 'hh-1.copy0' })
+    expect(copies).toEqual(['/reload-plugins'])
+    await ui.unmount()
+  })
+
+  test(`${surface}: details stay folded under show details until pressed, then wrap in full with hide details`, async $ => {
+    const details = 'A note a SessionStart hook adds is read only at startup, after /clear and after compaction.'
+    const ui = await $.ui.mount(row({ entries: [{ ...RELOAD, details }] }) as never)
+    expect(await ui.find({ type: 'Text', text: details })).toBeUndefined()
+    expect(await labelled(ui, 'show details')).toBeTruthy()
+    await ui.press({ key: 'hh-1.0.fold' })
+    const opened = await ui.find({ type: 'Text', text: details })
+    expect(opened?.props.wrap).toBe('wrap')
+    expect(await labelled(ui, 'hide details')).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: the handoff tool's result row draws nothing; a refused call keeps Claude Code's row`, async ($, on) => {
+    on('ui.render', ($, e) => {
+      const { Text } = $.ui.resolve(e)
+      return <Text>engine</Text>
+    })
+    const result = await $.ui.mount(row({ entries: [RELOAD] }, 'ToolResult') as never)
+    expect(await result.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+    await result.unmount()
+    const refused = await $.ui.mount(row({ entries: [{ ...RELOAD, command: 'ls' }] }, 'ToolUse', true) as never)
+    expect(await refused.find({ type: 'Text', text: /^Claude Command$/ })).toBeUndefined()
+    await refused.unmount()
+  })
+
+  test(`${surface}: ▷ puts a ✓ beside itself once the command ran, a ✗ and a toast when it could not run`, async ($, on) => {
+    let refuse = false
+    on('command.run', () => (refuse ? Promise.reject(new Error('session busy')) : { text: '' }))
+    const toasts = recordToasts(on)
+    const ui = await $.ui.mount(row({ entries: [RELOAD, { ...RELOAD, command: '/login' }] }) as never)
+    expect(await ui.find({ type: 'Text', text: /^✓$/ })).toBeUndefined()
+    await ui.press({ key: 'hh-1.run0' })
+    expect(await ui.find({ type: 'Text', text: /^✓$/ })).toBeTruthy()
+    expect(await labelled(ui, 'run /reload-plugins')).toBeTruthy()
+    refuse = true
+    await ui.press({ key: 'hh-1.run1' })
+    expect(await ui.find({ type: 'Text', text: /^✗$/ })).toBeTruthy()
+    expect(toasts.at(-1)).toMatch(/^Could not run \/login: \S/)
+    await ui.unmount()
+  })
+
+  test(`${surface}: ? sends a prompt asking Claude to explain the command`, async ($, on) => {
+    const sent: string[] = []
+    on('prompt.submit', (_, e) => {
+      sent.push(e.text)
+      return { text: e.text }
+    })
+    recordToasts(on)
+    const ui = await $.ui.mount(row({ entries: [RELOAD] }) as never)
+    expect(await labelled(ui, 'explain /reload-plugins')).toBeTruthy()
+    await ui.press({ key: 'hh-1.ask0' })
+    expect(sent).toEqual([explainPrompt('/reload-plugins')])
+    expect(sent[0]).toMatch(/what can go wrong:\n\n```\n\/reload-plugins\n```$/)
+    await ui.unmount()
+  })
+
+  test(`${surface}: an entry for another session has no ▷ and says where it runs; copy and ? stay`, async $ => {
+    const ui = await $.ui.mount(row({ entries: [{ ...RELOAD, session: 'other' }] }) as never)
+    expect(await labelled(ui, 'run /reload-plugins')).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /^ {2}in another session$/ })).toBeTruthy()
+    expect(await labelled(ui, 'explain /reload-plugins')).toBeTruthy()
+    expect(await labelled(ui, 'copy')).toBeTruthy()
+    await ui.unmount()
+  })
+}
+
+const toolRow = (input: unknown) => handoffRow(input, { id: 'c-1' })
+
+const TWO = { entries: [RELOAD, { command: '/login', session: 'other', purpose: 'signs you in again' }] }
+
+test('the default card stacks each command under its badge, indented 6, after a dim ❯, highlighted, on one band color', async $ => {
+  const ui = await $.ui.mount(toolRow(TWO) as never)
+  const boxes = await ui.findAll({ type: 'Box' })
+  const { theme } = resolveStyle(DEFAULTS)
+  expect(boxes.filter(box => box.props.paddingLeft === 6)).toHaveLength(2)
+  expect(await ui.findAll({ type: 'Text', text: /^❯$/ })).toHaveLength(2)
+  const bands = boxes.filter(box => box.props.backgroundColor !== undefined)
+  expect(bands).toHaveLength(2)
+  expect(new Set(bands.map(box => box.props.backgroundColor)).size).toBe(1)
+  expect((await ui.findAll({ type: 'Text', text: /^\/reload-plugins$/ })).map(node => node.props.color)).toContain(theme.codeCommand)
+  const colors = async (text: RegExp) => [...new Set((await ui.findAll({ type: 'Text', text })).map(node => node.props.color))]
+  expect(await colors(/^display-hint reloads$/)).toEqual([theme.diffAdded])
+  expect(await colors(/^the plugin has an error; check \/plugin$/)).toEqual([theme.diffRemoved])
+  expect(await colors(/^loads the edited note$/)).toEqual([theme.codeComment])
+  await ui.unmount()
+})
+
+test('a card with two or more commands has ⧉ all, copying them in the written order; the prompt sign is never copied', async ($, on) => {
+  const copies = recordCopies(on)
+  recordToasts(on)
+  const ui = await $.ui.mount(toolRow(TWO) as never)
+  expect((await ui.findAll({ type: 'Button' })).filter(button => button.props.label === '⧉ all')).toHaveLength(1)
+  await ui.press({ key: 'hc-1.copy0' })
+  await ui.press({ key: 'hc-1.all' })
+  expect(copies).toEqual(['/reload-plugins', '/reload-plugins\n/login'])
+  await ui.unmount()
+  const one = await $.ui.mount(toolRow({ entries: [RELOAD] }) as never)
+  expect((await one.findAll({ type: 'Button' })).filter(button => button.props.label === '⧉ all')).toHaveLength(0)
+  await one.unmount()
+})
+
+test('a terminal command in a hand-off block is highlighted like code after a dim $', async $ => {
+  const text = '```handoff\nCMD: git log --oneline --since="2 weeks ago"\n  # lists recent commits\n```'
+  const ui = await $.ui.mount({ ...mount(), props: { text, isFirstOfReply: true } })
+  const { theme } = resolveStyle(DEFAULTS)
+  expect(await ui.findAll({ type: 'Text', text: /^\$$/ })).toHaveLength(1)
+  expect((await ui.findAll({ type: 'Text', text: /^--oneline$/ })).map(node => node.props.color)).toEqual([theme.codeFlag])
+  expect((await ui.findAll({ type: 'Text', text: /^"2 weeks ago"$/ })).map(node => node.props.color)).toEqual([theme.codeString])
+  await ui.unmount()
+})
+
+test('handoffPrompt, handoffHighlight and handoffBand each turn their part of the command off', { options: { handoffPrompt: false, handoffHighlight: false, handoffBand: false } }, async $ => {
+  const text = '```handoff\nCMD: git log --oneline\n  # lists commits\n```'
+  const ui = await $.ui.mount({ ...mount(), props: { text, isFirstOfReply: true } })
+  expect(await ui.find({ type: 'Text', text: /^\$$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^--oneline$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^git log --oneline$/ })).toBeTruthy()
+  expect((await ui.findAll({ type: 'Box' })).filter(box => box.props.backgroundColor !== undefined)).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('handoffLayout column puts the badge in its own column beside each command, with no indent', { options: { handoffLayout: 'column' } }, async $ => {
+  const ui = await $.ui.mount(toolRow(TWO) as never)
+  const boxes = await ui.findAll({ type: 'Box' })
+  expect(boxes.filter(box => box.props.paddingLeft === 6)).toHaveLength(0)
+  expect(boxes.filter(box => box.props.width === 'Claude Command  in another session'.length)).toHaveLength(2)
+  await ui.unmount()
+})
+
+test('foldedCommand keeps the first screen lines of a long command, ending in …, and leaves a short one alone', () => {
+  expect(foldedCommand('/compact keep it short', 40, 4)).toBeNull()
+  expect(foldedCommand('x'.repeat(500), 40, null)).toBeNull()
+  const cut = foldedCommand('x'.repeat(500), 40, 4)!
+  expect(cut).toBe(`${'x'.repeat(40)}\n${'x'.repeat(40)}\n${'x'.repeat(40)}\n${'x'.repeat(39)}…`)
+  expect(foldedCommand('git log --oneline --since "two weeks ago" --author someone', 20, 2)).toBe('git log --oneline\n--since "two weeks…')
+  expect(foldedCommand('a\nb\nc\nd\ne', 40, 4)).toBe('a\nb\nc\nd…')
+  expect(foldedCommand('a\nb\nc\nd', 40, 4)).toBeNull()
+  expect(foldedCommand(`one\n${'y'.repeat(100)}`, 40, 2)).toBe(`one\n${'y'.repeat(39)}…`)
+})
+
+test('a long command folds to its first lines under show full command; copy and ▷ take it whole', async ($, on) => {
+  const copies = recordCopies(on)
+  recordToasts(on)
+  const long = `/compact Keep: ${'the engine session notes, '.repeat(40)}`.trim()
+  const ui = await $.ui.mount(toolRow({ entries: [{ ...RELOAD, command: long }] }) as never)
+  const shown = () => ui.findAll({ type: 'Text', text: /^\/compact$/ })
+  expect(await shown()).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: /…$/ })).toBeTruthy()
+  expect(await labelled(ui, 'show full command')).toBeTruthy()
+  await ui.press({ key: 'hc-1.copy0' })
+  expect(copies).toEqual([long])
+  await ui.press({ key: 'hc-1.0.cmdfold' })
+  expect(await ui.find({ type: 'Text', text: /…$/ })).toBeUndefined()
+  expect(await labelled(ui, 'hide full command')).toBeTruthy()
+  await ui.unmount()
+})
+
+test('handoffFold empty never folds a command; an invalid value fails loudly, naming the option', { options: { handoffFold: '' } }, async $ => {
+  const long = `/compact ${'keep this '.repeat(80)}`.trim()
+  const ui = await $.ui.mount(toolRow({ entries: [{ ...RELOAD, command: long }] }) as never)
+  expect(await labelled(ui, 'show full command')).toBeUndefined()
+  await ui.unmount()
+  expect(() => resolveStyle({ ...DEFAULTS, handoffFold: '0' })).toThrow(/handoffFold must be empty or a whole number of lines from 1 to 1000/)
+})
+
+test('handoffLayout stacked with a missing or invalid handoffIndent fails loudly, naming the option; column needs none', () => {
+  const { handoffIndent: _, ...unset } = DEFAULTS
+  const rule = /handoffIndent must be a whole number of columns from 0 to 8/
+  expect(() => resolveStyle({ ...unset, handoffLayout: 'stacked' })).toThrow(rule)
+  for (const handoffIndent of ['', 'two', '9', '-1', '1.5']) expect(() => resolveStyle({ ...DEFAULTS, handoffLayout: 'stacked', handoffIndent })).toThrow(rule)
+  expect(resolveStyle({ ...DEFAULTS, handoffLayout: 'stacked', handoffIndent: '4' }).handoffCard).toEqual({ layout: 'stacked', indent: 4 })
+  expect(resolveStyle({ ...unset, handoffLayout: 'column' }).handoffCard).toEqual({ layout: 'column' })
+  expect(() => resolveStyle({ ...DEFAULTS, handoffLayout: 'tree' })).toThrow(/handoffLayout must be one of column, stacked/)
 })

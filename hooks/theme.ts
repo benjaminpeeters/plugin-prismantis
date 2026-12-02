@@ -7,6 +7,10 @@ import { width } from './render'
 import type { Shape, Terminal } from './rtl'
 import { TERMINALS } from './rtl'
 
+export const HANDOFF_LAYOUTS = ['column', 'stacked'] as const
+
+export type HandoffCardLayout = { layout: 'column' } | { layout: 'stacked'; indent: number }
+
 export const TOKENS = [
   'accent', 'heading', 'strong', 'emphasis', 'inlineCode', 'codeText', 'codeCommand', 'codeFlag', 'codeString', 'codeComment',
   'link', 'path', 'number', 'quote', 'rule', 'tableHeader', 'tableRule', 'bullet', 'diagram', 'diagramText', 'diffAdded', 'diffRemoved',
@@ -76,9 +80,15 @@ export type Style = {
   diagramHints: boolean
   issueHint: boolean
   handoff: boolean
+  handoffCard: HandoffCardLayout
+  handoffPrompt: boolean
+  handoffHighlight: boolean
+  handoffBand: boolean
+  handoffFold: number | null
   drafts: boolean
   copyIcon: string
   runIcon: string
+  explainIcon: string
   replyIcon: string
   thinkingIcon: string
   toolIcon: string
@@ -116,7 +126,7 @@ export const RANDOM_THEMES: readonly string[] = PRESET_NAMES.filter(t => !/latte
 
 export const FORK_OPTIONS = [
   'diffWidth', 'diffFold', 'diffTint', 'diffWordTint', 'proseCap', 'toolWidth', 'diffToggle', 'stepMark', 'editErrors', 'editRow', 'createdStyle',
-  'diffBorder', 'diffPath', 'handoff', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
+  'diffBorder', 'diffPath', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
 ] as const
 
 export type ForkOption = (typeof FORK_OPTIONS)[number]
@@ -159,7 +169,7 @@ const tintShare = (options: PluginOptions, key: ForkOption, max: number): number
 }
 
 const wholeNumber = (value: unknown, min: number, max: number, rule: string): number => {
-  const n = typeof value === 'string' ? Number(value) : value
+  const n = typeof value === 'string' ? (value.trim() === '' ? NaN : Number(value)) : value
   return typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max ? n : fail(rule, value)
 }
 
@@ -186,7 +196,11 @@ export const pickTheme = (value: unknown, random = Math.random): string => {
   return (PRESET_NAMES as readonly unknown[]).includes(name) ? String(name) : 'catppuccin-mocha'
 }
 
+export const stackedIndent = (options: PluginOptions): number =>
+  wholeNumber(options.handoffIndent, 0, 8, 'handoffLayout is stacked, so handoffIndent must be a whole number of columns from 0 to 8')
+
 export const resolveStyle = (options: PluginOptions): Style => {
+  const handoffLayout = choice(options, 'handoffLayout', HANDOFF_LAYOUTS)
   const preset = (PRESET_NAMES as string[]).includes(String(options.theme)) ? (String(options.theme) as PresetName) : 'catppuccin-mocha'
   const base: Theme = PRESETS[preset]
   const fromFields = Object.fromEntries(
@@ -241,9 +255,15 @@ export const resolveStyle = (options: PluginOptions): Style => {
     diagramHints: options.diagramHints !== false && options.mermaid !== false,
     issueHint: options.issueHint !== false,
     handoff: flag(options, 'handoff'),
+    handoffCard: handoffLayout === 'stacked' ? { layout: 'stacked', indent: stackedIndent(options) } : { layout: 'column' },
+    handoffPrompt: flag(options, 'handoffPrompt'),
+    handoffHighlight: flag(options, 'handoffHighlight'),
+    handoffBand: flag(options, 'handoffBand'),
+    handoffFold: foldLines(options, 'handoffFold'),
     drafts: flag(options, 'drafts'),
     copyIcon: glyph(options, 'copyIcon'),
     runIcon: glyph(options, 'runIcon'),
+    explainIcon: glyph(options, 'explainIcon'),
     replyIcon: glyph(options, 'replyIcon'),
     thinkingIcon: glyph(options, 'thinkingIcon'),
     toolIcon: glyph(options, 'toolIcon'),

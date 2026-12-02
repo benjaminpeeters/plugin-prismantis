@@ -496,8 +496,48 @@
     },
     "handoff": {
       "type": "boolean",
-      "title": "Hand-off blocks",
-      "description": "Draw ```handoff blocks (CLAUDE: and CMD: entries Claude hands you to run) as one card at the end of the reply, Claude Code inputs first, each with a copy icon; a one-line slash command also gets a ▷ that runs it in the session. A block with any problem is not drawn as a card: it stays code, under a red line per problem and one naming where the format is. Off leaves them as code.",
+      "title": "Hand-off cards",
+      "description": "Draw what Claude hands you to run as cards: the handoff tool's card where Claude calls it, and ```handoff blocks (CLAUDE: and CMD: entries) as one card at the end of the reply. Entries keep the order written, each with a copy icon and a ? that asks Claude to explain it; a one-line slash command for this session also gets a ▷ that runs it. A block with any problem is not drawn as a card: it stays code, under a red line per problem and one naming where the format is. Off registers no handoff tool and leaves the blocks as code.",
+      "default": true
+    },
+    "handoffLayout": {
+      "type": "string",
+      "title": "Hand-off card layout",
+      "description": "Where the Claude Command or Terminal badge sits in a hand-off card (fork). stacked: on its own line above each command, the command and its lines below it, indented by handoffIndent columns. column: in its own column left of each command, the command and its lines beside it.",
+      "default": "stacked",
+      "options": [
+        "column",
+        "stacked"
+      ]
+    },
+    "handoffIndent": {
+      "type": "string",
+      "title": "Hand-off indent",
+      "description": "With handoffLayout stacked, how many columns each command and its lines are indented under their badge: a whole number from 0 to 8 (fork). Required while handoffLayout is stacked: a missing or invalid value stops prismantis loading, with this option named. Ignored with column.",
+      "default": "6"
+    },
+    "handoffPrompt": {
+      "type": "boolean",
+      "title": "Hand-off prompt sign",
+      "description": "Put a dim prompt sign before each command in a hand-off card: ❯ for a Claude Code input, $ for a terminal command (fork). The sign is drawn, never copied.",
+      "default": true
+    },
+    "handoffHighlight": {
+      "type": "boolean",
+      "title": "Hand-off command highlighting",
+      "description": "Highlight each command in a hand-off card like code: the command name, its flags and quoted strings, as in bash code blocks (fork).",
+      "default": true
+    },
+    "handoffFold": {
+      "type": "string",
+      "title": "Fold long hand-off commands",
+      "description": "A command in a hand-off card that runs past this many screen lines, a long line counting the lines it wraps to, shows its first lines ending in … and a show full command button that opens it (fork). Copy, run and copy all always take the whole command. A whole number from 1 to 1000; empty never folds; an invalid value stops prismantis loading, with this option named.",
+      "default": "4"
+    },
+    "handoffBand": {
+      "type": "boolean",
+      "title": "Hand-off command band",
+      "description": "Draw each command in a hand-off card on a band that runs to the card's right edge, like inline code (fork). The band is the theme's background tinted toward its text color, so it needs a preset theme; mono and a theme without a known background draw no band.",
       "default": true
     },
     "drafts": {
@@ -644,6 +684,12 @@
       "title": "Run icon",
       "description": "The glyph of the run mark a hand-off card puts on a slash command entry, before its copy icon. One terminal cell wide, e.g. a Nerd Font icon. Anything else (empty, several glyphs, a wide emoji) stops prismantis loading, with this option named.",
       "default": "▷"
+    },
+    "explainIcon": {
+      "type": "string",
+      "title": "Explain icon",
+      "description": "The glyph of the mark on each hand-off card entry that asks Claude, as a new prompt, to explain the command before you run it (fork). One terminal cell wide, e.g. a Nerd Font icon. Anything else (empty, several glyphs, a wide emoji) stops prismantis loading, with this option named.",
+      "default": "?"
     },
     "turnWord": {
       "type": "string",

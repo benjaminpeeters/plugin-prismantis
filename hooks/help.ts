@@ -1,3 +1,4 @@
+import type { Style } from './theme'
 import { RANDOM_THEMES } from './theme'
 
 export const HINT = [
@@ -96,9 +97,9 @@ Each edit draws as a diff card headed \`+N −M\`: code highlighted in the file'
 
 A file Write creates shows its first 10 lines as numbered code in the theme's colors with no diff marks, and a click on it or on \`+K more lines\` opens the rest. A file an Edit or a shell command creates shows its first 10 lines as added lines under \`Created\`. A file a shell command removes is one \`Deleted\` line that opens to its removed lines on a click, and a file moved unchanged is one \`Renamed old → new\` line.
 
-### Hand-off blocks
+### Hand-off cards
 
-What Claude hands you to run goes in a \`handoff\` block: \`CLAUDE:\` for the Claude Code prompt, \`CMD:\` for a terminal. All of a reply's hand-offs draw as one card at its end, Claude Code inputs first, each with its own copy icon, and a slash command also gets a ▷ that runs it in the session; a block with a problem stays code, under red lines saying what's wrong. Turn it off with \`handoff\` in \`/config\`.
+What Claude hands you to run draws as a card: Claude calls the \`handoff\` tool for a Claude Code input, and writes a \`handoff\` block (\`CLAUDE:\` for the Claude Code prompt, \`CMD:\` for a terminal) otherwise. Each command sits under its badge after a dim ❯ or $, highlighted; a tool's card adds why, expect and error lines, while a block's notes draw as written, \`# expect:\` labelled. Longer details fold under show details, and a command past \`handoffFold\` screen lines folds under show full command. Each entry has a copy icon and ? (asks Claude to explain it), and a slash command for this session also gets a ▷ that runs it, a ✓ or ✗ to its left saying whether it ran; a card of several commands has ⧉ all. Entries keep the order written; a reply's blocks gather into one card at its end, a tool's card draws where Claude called it, and a block with a problem stays code, under red lines saying what's wrong. Turn it off with \`handoff\` in \`/config\`; \`handoffLayout\`, \`handoffIndent\`, \`handoffPrompt\`, \`handoffHighlight\` and \`handoffBand\` change the look.
 
 \`\`\`handoff
 CMD: sudo apt install gum
@@ -411,7 +412,9 @@ flowchart LR
 
 export const languageShowcase = (lang: string): string => (/^ko/i.test(lang) ? KOREAN_SHOWCASE : '')
 
-export type SetupStep = { name: string; key: 'theme' | 'tableStyle' | 'taskStyle' | 'headingStyle' | 'copyButtonStyle' | 'promptStyle' | 'clock' | 'toolStyle' | 'toolOutput' | 'diffStyle' | 'agentTint' | 'sessionTint' | 'talkMessageColor' | 'pieStyle'; title: string; note: string; options: readonly string[]; sample: string }
+export type SetupStep = { name: string; key: 'theme' | 'tableStyle' | 'taskStyle' | 'headingStyle' | 'copyButtonStyle' | 'promptStyle' | 'clock' | 'toolStyle' | 'toolOutput' | 'diffStyle' | 'agentTint' | 'sessionTint' | 'talkMessageColor' | 'pieStyle' | 'handoffLayout'; title: string; note: string; options: readonly string[]; sample: string }
+
+export const setupValueOf = (style: Style, key: Exclude<SetupStep['key'], 'theme'>): string => (key === 'handoffLayout' ? style.handoffCard.layout : String(style[key]))
 
 export const setupSteps = (themes: readonly string[]): SetupStep[] => [
   { name: 'theme', key: 'theme', title: 'Theme', note: 'Each theme draws the same line. `random` picks a new dark one each time the mod loads.', options: themes, sample: '**Bold**, `inline code`, 250ms and ~/src/app.ts.' },
@@ -428,6 +431,7 @@ export const setupSteps = (themes: readonly string[]): SetupStep[] => [
   { name: 'sessions', key: 'sessionTint', title: 'Session rows', note: 'How much of a row of a message to or from another Claude session (`to session:`, `from session:`) draws in `sessionColor`. `row` colors the glyph and the text, `icon` the glyph alone, `none` neither. Needs `toolStyle` chat.', options: ['row', 'icon', 'none'], sample: '' },
   { name: 'messages', key: 'talkMessageColor', title: 'Message text', note: 'The color of a message\'s own text on those rows, and of the whole message a click opens under them. `row` draws it in the row\'s color, `plain` in the code text color, the head and the name keeping the row\'s color. Needs `toolStyle` chat.', options: ['row', 'plain'], sample: '' },
   { name: 'pies', key: 'pieStyle', title: 'Pie charts', note: 'How mermaid `pie` charts draw. `round` falls back to bars in ascii mode, with more slices than the theme has distinct colors (mono always) or in a narrow terminal.', options: ['round', 'bars'], sample: '```mermaid\npie title Time per reply stage\n    "Draw" : 9\n    "Paint" : 5\n    "Parse" : 3\n```' },
+  { name: 'handoffs', key: 'handoffLayout', title: 'Hand-off cards', note: 'Where the Claude Command or Terminal badge sits in the card Claude draws when you must run something yourself. `stacked` puts it on its own line, each command indented `handoffIndent` columns under it; `column` puts it beside each command.', options: ['stacked', 'column'], sample: '' },
 ]
 
 export type SetupParts = { head: string; options: { value: string; text: string }[]; tail: string }

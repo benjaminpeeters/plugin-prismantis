@@ -265,9 +265,18 @@ With `chat`, a background task's notification draws as a tool row too: a backgro
 
 The line that closes a turn keeps Claude Code's word and colors the duration: `✻ Baked for 6m 20s`. Terminal only, since that's the only surface that draws it.
 
-### Hand-off blocks
+### Hand-off cards
 
-Fork addition. When Claude needs you to run something yourself, it writes a ` ```handoff ` block:
+Fork addition. When Claude needs you to type a Claude Code input yourself (`/reload-plugins`, `/add-dir <folder>`), it calls the `handoff` tool, which prismantis registers (`mcp__prismantis__handoff`) and answers itself, so it never asks for permission. Each entry gives the `command`, the `session` it is typed in (`here` or `other`) and its `purpose`, with optional `expect`, `failure` and `details`. `purpose`, `expect` and `failure` are one line of at most 60 characters each. A malformed hand-off is never drawn as a card: the call is refused with what to fix, its row stays Claude Code's own, and the refusal asks Claude to call again. The card draws where the tool was called:
+
+- each command sits under its badge (`Claude Command` or `Terminal`), indented `handoffIndent` columns (`handoffLayout` `column` puts the badge in its own column instead), after a dim `❯` or `$` (`handoffPrompt`), highlighted like code (`handoffHighlight`), on a band that runs to the card's right edge (`handoffBand`, needs a preset theme);
+- under it, dim labels `why`, `expect` and `error`, the expect text in the theme's diff green and the error text in its diff red; `details` folds under a show details button;
+- on the right of each entry: a copy icon (`copyIcon`), a `?` (`explainIcon`) that sends Claude a prompt asking it to explain the command before you run it, and, for a slash command whose `session` is `here`, a `▷` (`runIcon`) that runs it in this session, with a `✓` (ran) or `✗` (could not run, with a toast saying why) to its left. Claude Code reports only whether a command ran, not whether it succeeded. An entry for another session shows `in another session` and no `▷`;
+- a card of two or more commands has `⧉ all` at its bottom right, copying every command in the order written, one per line.
+
+Use the same kind of glyph for `runIcon`, `explainIcon` and `copyIcon`: a terminal may draw a Nerd Font icon wider than a plain character, which makes the gaps look uneven.
+
+Terminal commands still go in a ` ```handoff ` block, which draws as the same card:
 
 ````
 ```handoff
@@ -282,7 +291,7 @@ CMD: |
 ```
 ````
 
-`CLAUDE:` is typed into the Claude Code prompt, `CMD:` into a terminal; `CMD: |` takes the next lines indented 4 spaces as one command. Each entry's explanation follows as `#` lines indented 2 spaces, `# expect:` naming the outcome. Every hand-off block of a reply draws as one card after its last other block, Claude Code inputs first, each entry with its own copy icon (the `copyIcon` glyph) on its right, which copies the command on click. A `CLAUDE:` entry that is a one-line slash command also gets a `▷` on its right, before its copy icon, which runs the command in the session as if typed (`$.command.run`, queued until the session is idle); a refusal shows as a toast. Both icons, like a draft card's copy icons, are padded to a three-cell click target. `CMD:` entries have no run mark: they are handed over because they need your own terminal. The card is all or nothing: a block with any problem (an unknown key, a slash command keyed `CMD:`, an entry without explanation, a stray line) is not drawn as a card but as plain code, copyable as written, under a red `✗ handoff:` line per problem and one naming where the format is. `handoff: false` leaves the blocks as plain code where they were written. Claude learns the format from a session note (plugin-display-hint), not from this plugin.
+`CLAUDE:` is typed into the Claude Code prompt, `CMD:` into a terminal; `CMD: |` takes the next lines indented 4 spaces as one command. Each entry's explanation follows as `#` lines indented 2 spaces, `# expect:` naming the outcome. Every hand-off block of a reply draws as one card after its last other block, its entries in the order written, with the same icons as a tool card; its `#` notes are drawn unlabelled, except `# expect:`, which gets the `expect` label. A `CLAUDE:` entry that is a one-line slash command gets the `▷`, which runs the command in the session as if typed (`$.command.run`, queued until the session is idle). The icons, like a draft card's copy icons, are padded to a three-cell click target. `CMD:` entries have no run mark: they are handed over because they need your own terminal. The card is all or nothing: a block with any problem (an unknown key, a slash command keyed `CMD:`, an entry without explanation, a stray line) is not drawn as a card but as plain code, copyable as written, under a red `✗ handoff:` line per problem and one naming where the format is. `handoff: false` leaves the blocks as plain code where they were written. Claude learns the format from a session note (plugin-display-hint), not from this plugin.
 
 ### Draft cards
 
@@ -390,7 +399,7 @@ Open `/config` and look for the **prismantis** rows, or set values in `~/.claude
 
 Options sit under `options`, keyed by the plugin's install name. Project settings are not read for plugin options.
 
-The options only the fork has take their defaults from `plugin.json` alone, and a missing or invalid value stops the mod with a message naming the option: the icons (`copyIcon`, `runIcon`, `replyIcon`, `thinkingIcon`, `toolIcon`, `askIcon`, `agentIcon`, `agentReplyIcon`, `sessionIcon`, `sessionReplyIcon`, each one glyph one terminal cell wide), `askAlign`, `agentAlign`, `agentTint`, `sessionAlign`, `sessionTint`, `talkPreview`, `talkMessageColor`, `toolResults`, `renderLog`, `turnWord`, `replyCopy`, `handoff`, `drafts`, the diff options `diffWidth`, `diffFold`, `diffTint`, `diffWordTint`, `diffToggle`, `diffBorder`, `diffPath`, `createdStyle`, `editErrors` and `editRow`, and `proseCap`, `proseWidth` (while `proseCap` is on), `toolWidth` and `stepMark`. The options shared with upstream, `copyButtonStyle` among them, and every `<token>Color`, the fork's own colors included, keep upstream's reading: an unknown value is ignored.
+The options only the fork has take their defaults from `plugin.json` alone, and a missing or invalid value stops the mod with a message naming the option: the icons (`copyIcon`, `runIcon`, `explainIcon`, `replyIcon`, `thinkingIcon`, `toolIcon`, `askIcon`, `agentIcon`, `agentReplyIcon`, `sessionIcon`, `sessionReplyIcon`, each one glyph one terminal cell wide), `askAlign`, `agentAlign`, `agentTint`, `sessionAlign`, `sessionTint`, `talkPreview`, `talkMessageColor`, `toolResults`, `renderLog`, `turnWord`, `replyCopy`, `handoff`, `handoffLayout`, `handoffIndent` (while `handoffLayout` is stacked), `handoffPrompt`, `handoffHighlight`, `handoffBand`, `handoffFold`, `drafts`, the diff options `diffWidth`, `diffFold`, `diffTint`, `diffWordTint`, `diffToggle`, `diffBorder`, `diffPath`, `createdStyle`, `editErrors` and `editRow`, and `proseCap`, `proseWidth` (while `proseCap` is on), `toolWidth` and `stepMark`. The options shared with upstream, `copyButtonStyle` among them, and every `<token>Color`, the fork's own colors included, keep upstream's reading: an unknown value is ignored.
 
 | Option | Values | Default |
 | --- | --- | --- |
@@ -410,6 +419,7 @@ The options only the fork has take their defaults from `plugin.json` alone, and 
 | `copyButtonStyle` | `inline`, `hover`, `icon` (fork: as `hover`, but a marker with one action copies on click) | `inline` |
 | `copyIcon` | the copy marker's glyph, one cell wide (fork), e.g. a Nerd Font icon | `⧉` |
 | `runIcon` | the glyph of a hand-off card's run mark, one cell wide (fork), e.g. a Nerd Font icon | `▷` |
+| `explainIcon` | the glyph of a hand-off card's mark that asks Claude to explain the command, one cell wide (fork) | `?` |
 | `replyIcon` | the glyph before a reply text, one cell wide (fork) | `●` |
 | `thinkingIcon` | the glyph before a summary row, the line Claude Code draws between tool calls in place of Claude's thinking or text, one cell wide (fork) | `●` |
 | `toolIcon` | the status glyph of a finished tool row, one cell wide (fork); a running call keeps `◌` | `●` |
@@ -432,7 +442,13 @@ The options only the fork has take their defaults from `plugin.json` alone, and 
 | `renderLog` | `true`, `false`: for diagnosing a drawing, one line per distinct element Claude Code asks to draw (component, tool, origin, flags, prop names, start of the text) in `~/.claude/debug/prismantis-render-<session id>.log`, the last 3000 lines; a failed write shows a toast naming the path and stops the log (fork) | `false` |
 | `replyCopy` | `message` (a button under each multi-block message), `footer` (fork: terminal only, an icon after the turn footer copying the turn's final answer) | `message` |
 | `turnWord` | a fixed word for the turn footer, drawn without `✻` (fork): `Ran` gives `Ran for 5m 54s` | Claude Code's word |
-| `handoff` | `true`, `false` (fork, see [Hand-off blocks](#hand-off-blocks)) | `true` |
+| `handoff` | `true`, `false` (fork, see [Hand-off cards](#hand-off-cards)) | `true` |
+| `handoffLayout` | `stacked` (the Claude Command or Terminal badge on its own line above each command), `column` (the badge in its own column) (fork) | `stacked` |
+| `handoffIndent` | with `handoffLayout` `stacked`: a whole number of columns from 0 to 8 to indent each command under its badge (fork) | `6` |
+| `handoffPrompt` | `true` (a dim `❯` or `$` before each hand-off command, never copied), `false` (fork) | `true` |
+| `handoffHighlight` | `true` (hand-off commands highlighted like code), `false` (fork) | `true` |
+| `handoffBand` | `true` (each hand-off command on a band to the card's right edge; needs a preset theme), `false` (fork) | `true` |
+| `handoffFold` | lines, a whole number from 1 to 1000, empty never folds: a hand-off command past this many screen lines shows its first lines ending in `…` and a `show full command` button; copy, run and copy all take the whole command; an invalid value stops the mod with a message naming it (fork) | `4` |
 | `drafts` | `true`, `false` (fork, see [Draft cards](#draft-cards)) | `true` |
 | `diagramHints` | `true`, `false` | `true` |
 | `issueHint` | `true`, `false` | `true` |

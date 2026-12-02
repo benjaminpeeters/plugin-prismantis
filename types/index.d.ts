@@ -10,6 +10,8 @@ export type Prismantis<Surface, Drawing> = {
 
 export type TurnWindow = { turnId: string; start: number; tool?: number; end?: number }
 
+export type RunMark = 'ran' | 'failed'
+
 declare module 'claude-code' {
   interface EngineInterface {
     prismantis: Prismantis<RenderSurface, RenderElement>
@@ -19,6 +21,7 @@ declare module 'claude-code' {
       formulas: Record<string, unknown>
       dir: string
       unfolded: string[]
+      handoffRuns: Record<string, RunMark>
       sent: { text: string; at: number }[]
       turnEnds: { durationMs: number; at: number }[]
       replies: { durationMs: number; at: number; text: string }[]

@@ -12,9 +12,9 @@ import { FIGURE_HINT } from './figure'
 import type { DiffPalette } from './diff-palettes'
 import { DIFF_PALETTES, DIFFS_TEXT, paletteOptions } from './diff-palettes'
 import { drawDraft, isDraftLang } from './draft'
-import type { RunButton, SlashCommand } from './handoff'
-import { cardGlyph, drawnHandoff, handoffLast, isHandoffLang } from './handoff'
-import type { TurnWindow } from '../types'
+import type { AskButton, DetailsFold, HandoffCard, RunButton, RunTarget, SlashCommand } from './handoff'
+import { HANDOFF_FORMAT, HANDOFF_SAMPLE, HANDOFF_TOOL, HANDOFF_TOOL_SPEC, cardGlyph, drawHandoff, drawnHandoff, explainPrompt, handoffLast, isHandoffLang, toolHandoff } from './handoff'
+import type { RunMark, TurnWindow } from '../types'
 import { closeWindow, isStep, openWindow, stepTexts, toolInWindow } from './turns'
 import { renderLine } from './render-log'
 import { drawDiagrams } from './mermaid'
@@ -22,10 +22,10 @@ import type { CopyButton, DrawFold, DrawPaste, Fold, FoldLook, TerminalEnv } fro
 import type { AgentColors, AsideMessage, RowHint, RowToggle, TalkHint, TalkKind, ToolRow } from './render'
 import { MARK, MESSAGE_LOOK, agentColor, agentDefinition, delegatedType, sentMessage, unknownAgent, callEnding, continuesLaunch, launchedInBackground, columnsOf, hintAside, isAsk, messageAside, peerSender, record, rememberBounded, withStepRule, renderAnswers, renderHintAside, asideResult, resultAside, bashEdits, fileStats, glyphButton, foldLook, foldPlainPrompt, foldReply, foldOpen, iconButton, drawMath, drawsHyperlinks, editNotes, fileRoot, hasShellOutput, instanceKey, isReadOnlyCall, leftToEngine, markerRoom, mirrored, noteTip, pasteLang, pathsToProbe, remember, rememberCall, renderBashEdits, renderBlocks, renderDiffCard, renderExpandedShell, renderFailure, renderShellResult, renderToolGroup, renderToolRow, renderTurnDuration, renderUserPrompt, takesClickableMarks, takesEditorLinks, takesHttpLinks, withoutBashEdits } from './render'
 import type { SetupStep } from './help'
-import { HINT, ISSUE_HINT, SETUP_DONE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, showcaseText } from './help'
+import { HINT, ISSUE_HINT, SETUP_DONE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, setupValueOf, showcaseText } from './help'
 import { PRESET_NAMES } from './presets'
-import type { Style } from './theme'
-import { RANDOM_THEMES, pickTheme, resolveStyle } from './theme'
+import type { HandoffCardLayout, Style } from './theme'
+import { RANDOM_THEMES, pickTheme, resolveStyle, stackedIndent } from './theme'
 import type { Terminal } from './rtl'
 import { ROW_MARK_TEXT, TERMINALS, hasRtl, opensLatin } from './rtl'
 
@@ -69,6 +69,10 @@ const interruptedCalls = new Set<string>()
 const formulas = atom({ plugin: 'prismantis', key: 'formulas' } as const, {})
 const latexDir = atom({ plugin: 'prismantis', key: 'dir' } as const, '')
 const unfolded = atom({ plugin: 'prismantis', key: 'unfolded' } as const, [] as string[])
+
+const handoffRuns = atom({ plugin: 'prismantis', key: 'handoffRuns' } as const, {} as Record<string, RunMark>)
+
+const RUNS_KEPT = 500
 const sent = atom({ plugin: 'prismantis', key: 'sent' } as const, [])
 const turnEnds = atom({ plugin: 'prismantis', key: 'turnEnds' } as const, [])
 const replies = atom({ plugin: 'prismantis', key: 'replies' } as const, [])
@@ -99,11 +103,25 @@ const firstDrawn = async ($: EngineInterface, id: string): Promise<number> => {
   return now
 }
 
-const runButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, glyph: string, slash: SlashCommand, line: string, key: string): RenderElement => {
+const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+const markRun = ($: EngineInterface, mark: string, result: RunMark) =>
+  update($, handoffRuns, runs => Object.fromEntries([...Object.entries(runs).filter(([k]) => k !== mark), [mark, result]].slice(-RUNS_KEPT)))
+
+const runButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, glyph: string, slash: SlashCommand, { line, key, mark }: RunTarget): RenderElement => {
   const press = async () => {
-    await $.command.run(slash).catch((err: unknown) => $.ui.toast(`Could not run ${line}: ${err instanceof Error ? err.message : String(err)}`))
+    const failure = await $.command.run(slash).then(() => null, reasonOf)
+    await markRun($, mark, failure === null ? 'ran' : 'failed')
+    if (failure !== null) $.ui.toast(`Could not run ${line}: ${failure}`)
   }
   return glyphButton(el, cardGlyph(glyph), <el.Button key={key} variant="primary" label={`run ${line}`} onPress={press} />, key)
+}
+
+const askButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, glyph: string, command: string, key: string): RenderElement => {
+  const press = async () => {
+    await $.prompt.submit({ text: explainPrompt(command) }).catch((err: unknown) => $.ui.toast(`Could not ask about ${command.split('\n')[0]}: ${reasonOf(err)}`))
+  }
+  return glyphButton(el, cardGlyph(glyph), <el.Button key={key} variant="primary" label={`explain ${command.split('\n')[0]}`} onPress={press} />, key)
 }
 
 const isStepRow = async ($: EngineInterface, style: Style, requestId: string, text: string, isSummary: boolean): Promise<boolean> => {
@@ -379,13 +397,24 @@ const RESULT_LOOK: FoldLook = { label: 'show result', close: 'hide result', whol
 
 const MORE_LOOK: FoldLook = { label: 'show more' }
 
+const registerHandoffTool = async ($: EngineInterface): Promise<void> => {
+  const failure = await $.tool.register(HANDOFF_TOOL_SPEC).then(
+    ({ tool }) => (tool === HANDOFF_TOOL ? null : `Claude Code named it ${tool}, not ${HANDOFF_TOOL}, so its cards would not draw`),
+    reasonOf,
+  )
+  if (failure !== null) $.ui.toast(`prismantis: the handoff tool did not register: ${failure}`)
+}
+
+const detailsFold = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, open: string[] | undefined): DetailsFold => (id, key, noun) =>
+  folder($, el, open)(id, 0, key, { label: `show ${noun}`, close: `hide ${noun}` })
+
 const foldedRow = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, id: string, cut: { text: string; hidden: number }, whole: string, draw: (text: string) => Promise<RenderElement>): Promise<RenderElement> => {
   const toggle = folder($, el, await read($, unfolded))(id, cut.hidden, 'promptfold', MORE_LOOK)
   const row = await draw(toggle.folded ? cut.text : whole)
   return <el.Box flexDirection="column">{row}{toggle.element}</el.Box>
 }
 
-type ReplyNotes = { id: string; press: boolean; wholeReply: Block[] }
+type ReplyNotes = { id: string; press: boolean; wholeReply: Block[]; runs: Readonly<Record<string, RunMark>> }
 
 type Rest = { blocks: Block[]; columns: number; reply: string | undefined; open: string[]; notes: ReplyNotes }
 
@@ -406,7 +435,7 @@ const foldsResult = (style: Style, tool: string, failed: boolean): boolean => st
 
 const foldsError = (style: Style, tool: string): boolean => (tool === 'Edit' || tool === 'Write') && style.editErrors === 'folded' && style.toolOutput !== 'quiet' && rowToggles(style)
 
-const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, blocks: ReturnType<typeof parse>, columns: number, math: Map<number, Typeset> = new Map(), pictures: Map<number, Picture> = new Map(), reply?: string, open?: string[], notes?: ReplyNotes): RenderElement[] => {
+const cardButtons = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style) => {
   const { Button } = el
   const copy = (text: string | (() => string), key: string, label = '⧉ copy', html?: () => string) => {
     const copied = async (surface: RenderSurface): Promise<string> => {
@@ -431,11 +460,24 @@ const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
     const button = copy(text, key, label)
     return button ? glyphButton(el, cardGlyph(style.copyIcon), button, key) : null
   }
-  const run: RunButton = (slash, line, key) => runButton($, el, style.runIcon, slash, line, key)
+  const run: RunButton = (slash, target) => runButton($, el, style.runIcon, slash, target)
+  const ask: AskButton = (command, key) => askButton($, el, style.explainIcon, command, key)
+  return { copy, icon, run, ask }
+}
+
+const handoffCard = (buttons: ReturnType<typeof cardButtons>, fold: DetailsFold, runs: Readonly<Record<string, RunMark>>, scope: string): HandoffCard => {
+  const { copy: labelledCopy, icon: iconCopy, run, ask } = buttons
+  return { copyEntry: iconCopy, copyAll: labelledCopy, run, ask, fold, marks: runs, scope }
+}
+
+const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, blocks: ReturnType<typeof parse>, columns: number, math: Map<number, Typeset> = new Map(), pictures: Map<number, Picture> = new Map(), reply?: string, open?: string[], notes?: ReplyNotes): RenderElement[] => {
+  const buttons = cardButtons($, el, style)
+  const { copy, icon } = buttons
   const drawn = drawDiagrams(el, style, blocks, columns - markerRoom(style))
   if (style.handoff) {
+    const card = handoffCard(buttons, detailsFold($, el, open), notes?.runs ?? {}, `${notes?.id ?? ''}:`)
     for (const [i, block] of blocks.entries()) {
-      if (block.kind === 'code' && isHandoffLang(block.lang) && !block.isOpen) drawn.set(i, drawnHandoff(el, style, block.lines, icon, `b${i}`, columns - markerRoom(style), run))
+      if (block.kind === 'code' && isHandoffLang(block.lang) && !block.isOpen) drawn.set(i, drawnHandoff(el, style, block.lines, card, `b${i}`, columns - markerRoom(style)))
     }
   }
   if (style.drafts) {
@@ -639,7 +681,7 @@ const talkSample = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Sty
   })
 }
 
-type SetupView = { el: ReturnType<EngineInterface['ui']['resolve']>; base: Style; options: PluginOptions; at: number; step: SetupStep; current: string; columns: number; rows: number; pick: (value: string) => void }
+type SetupView = { el: ReturnType<EngineInterface['ui']['resolve']>; base: Style; options: PluginOptions; at: number; step: SetupStep; current: string; columns: number; rows: number; cards: CardState; pick: (value: string) => void }
 
 const setupKeyboardPane = ($: EngineInterface, v: SetupView, focused: string, randomTheme: string): RenderElement => {
   const { el, step } = v
@@ -648,7 +690,7 @@ const setupKeyboardPane = ($: EngineInterface, v: SetupView, focused: string, ra
   const sampled = shown === 'random' ? randomTheme : shown
   const parts = setupParts(PRESET_NAMES, v.at)
   const options = parts.options.filter(o => o.value === sampled).map(o => (step.key === 'theme' ? { ...o, text: `${o.text.split('\n\n')[0]}\n\n${THEME_PREVIEW}` } : o))
-  const drawn = drawSetup($, el, v.base, v.options, { at: v.at, before: '', parts: { ...parts, options, tail: '' } }, Math.max(40, v.columns - SETUP_LIST_COLUMNS))
+  const drawn = drawSetup($, el, v.base, v.options, { at: v.at, before: '', parts: { ...parts, options, tail: '' } }, Math.max(40, v.columns - SETUP_LIST_COLUMNS), v.cards)
   const buttons = choices.map(value => <el.Button key={pickKey(step, value)} label={value === v.current ? `${value} (now)` : value} variant={value === shown ? 'primary' : 'secondary'} autoFocus={value === v.current ? true : undefined} onPress={() => v.pick(value)} />)
   const fits = choices.length + SETUP_HEAD_ROWS <= v.rows
   return (
@@ -665,21 +707,38 @@ const setupKeyboardPane = ($: EngineInterface, v: SetupView, focused: string, ra
   )
 }
 
-const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, base: Style, options: PluginOptions, found: NonNullable<ReturnType<typeof findSetup>>, columns: number): RenderElement[] => {
+type CardState = { open: string[]; runs: Readonly<Record<string, RunMark>> }
+
+const handoffSample = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, options: PluginOptions, cards: CardState, value: string, id: string, columns: number): RenderElement[] => {
+  let layout: HandoffCardLayout = { layout: 'column' }
+  if (value === 'stacked') {
+    try {
+      layout = { layout: 'stacked', indent: stackedIndent(options) }
+    } catch (err) {
+      return [<el.Text key={id} color={style.theme.codeFlag} wrap="wrap">{`✗ ${reasonOf(err)}`}</el.Text>]
+    }
+  }
+  const drawnStyle: Style = { ...style, copyButtons: true, handoffCard: layout }
+  const card = handoffCard(cardButtons($, el, drawnStyle), detailsFold($, el, cards.open), cards.runs, `setup:${value}:`)
+  return [<el.Box key={id}>{drawHandoff(el, drawnStyle, HANDOFF_SAMPLE, card, `setup-${value}`, columns)}</el.Box>]
+}
+
+const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, base: Style, options: PluginOptions, found: NonNullable<ReturnType<typeof findSetup>>, columns: number, cards: CardState): RenderElement[] => {
   const key = setupSteps(PRESET_NAMES)[found.at]!.key
   const md = (style: Style, text: string, id: string) => <el.Box key={id} flexDirection="column" rowGap={1}>{drawMarkdown($, el, style, parse(text, { numbers: style.highlightNumbers, paths: style.highlightPaths }), columns)}</el.Box>
-  const sample = (style: Style, value: string, id: string): RenderElement[] => {
-    if (key === 'promptStyle') return [value === 'off' ? <el.Text key={id} dimColor>{'> fix the failing test'}</el.Text> : <el.Box key={id}>{renderUserPrompt(el, style, 'fix the failing test', columns)}</el.Box>]
-    if (key === 'toolStyle') return [md({ ...style, narration: style.toolStyle === 'tree-bold' }, 'Reading the config.', `${id}s`), <el.Box key={id}>{renderToolRow(el, style, { tool: 'Read', input: { file_path: 'src/config.ts' }, isRunning: false, isErrored: false, isInterrupted: false }, columns)}</el.Box>]
-    if (key === 'toolOutput') return toolOutputSample(el, style, value, id, columns)
-    if (key === 'diffStyle') return diffSample(el, style, id, columns)
-    if (key === 'copyButtonStyle') return copySample(el, style, value, id, columns)
-    if (key === 'clock') return clockSample(el, style, value, id, columns)
-    if (key === 'agentTint') return talkSample(el, style, [SETUP_AGENT], id, columns)
-    if (key === 'sessionTint') return talkSample(el, style, [SETUP_SESSION], id, columns)
-    if (key === 'talkMessageColor') return talkSample(el, style, [SETUP_AGENT, SETUP_SESSION], id, columns)
-    return []
+  const samples: Partial<Record<SetupStep['key'], (style: Style, value: string, id: string) => RenderElement[]>> = {
+    promptStyle: (style, value, id) => [value === 'off' ? <el.Text key={id} dimColor>{'> fix the failing test'}</el.Text> : <el.Box key={id}>{renderUserPrompt(el, style, 'fix the failing test', columns)}</el.Box>],
+    toolStyle: (style, _, id) => [md({ ...style, narration: style.toolStyle === 'tree-bold' }, 'Reading the config.', `${id}s`), <el.Box key={id}>{renderToolRow(el, style, { tool: 'Read', input: { file_path: 'src/config.ts' }, isRunning: false, isErrored: false, isInterrupted: false }, columns)}</el.Box>],
+    toolOutput: (style, value, id) => toolOutputSample(el, style, value, id, columns),
+    diffStyle: (style, _, id) => diffSample(el, style, id, columns),
+    copyButtonStyle: (style, value, id) => copySample(el, style, value, id, columns),
+    clock: (style, value, id) => clockSample(el, style, value, id, columns),
+    agentTint: (style, _, id) => talkSample(el, style, [SETUP_AGENT], id, columns),
+    sessionTint: (style, _, id) => talkSample(el, style, [SETUP_SESSION], id, columns),
+    talkMessageColor: (style, _, id) => talkSample(el, style, [SETUP_AGENT, SETUP_SESSION], id, columns),
+    handoffLayout: (style, value, id) => handoffSample($, el, style, options, cards, value, id, columns),
   }
+  const sample = (style: Style, value: string, id: string): RenderElement[] => samples[key]?.(style, value, id) ?? []
   const picks = found.parts.options.map(({ value, text }, i) => {
     const style = key === 'theme' ? { ...base, theme: resolveStyle({ ...options, theme: value }).theme } : { ...base, [key]: value }
     return <el.Box key={`o${i}`} flexDirection="column">{md(style, text, 'm')}{sample(style, value, 'x')}</el.Box>
@@ -707,7 +766,7 @@ const flushRenderLog = async ($: EngineInterface, log: RenderLog): Promise<void>
     await $.fs.write(path, `${log.lines.join('\n')}\n`)
   } catch (err: unknown) {
     log.failed = true
-    $.ui.toast(`prismantis renderLog could not write ${path}, so it stops: ${err instanceof Error ? err.message : String(err)}`)
+    $.ui.toast(`prismantis renderLog could not write ${path}, so it stops: ${reasonOf(err)}`)
   }
 }
 
@@ -757,7 +816,7 @@ const colorsOf = async ($: EngineInterface, cache: AgentColorCache): Promise<Age
   if (cache.loading === undefined || cache.project !== project) {
     cache.project = project
     cache.loading = loadAgentColors($, project).catch((err: unknown) => {
-      $.ui.toast(`prismantis could not read the agent colors, so subagent types draw uncolored: ${err instanceof Error ? err.message : String(err)}`)
+      $.ui.toast(`prismantis could not read the agent colors, so subagent types draw uncolored: ${reasonOf(err)}`)
       return new Map()
     })
   }
@@ -913,6 +972,26 @@ export const register: Register = (on, options) => {
   const callTools = new Map<string, string>()
   const noteTool = (id: string | undefined, tool: string) => rememberBounded(callTools, id, tool)
   let firstEdit: string | undefined
+  if (style.handoff) {
+    on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+      if (e.props.tool !== HANDOFF_TOOL) return next(e)
+      const handoff = toolHandoff(e.props.input)
+      if (!handoff.ok) return next(e)
+      const el = $.ui.resolve(e)
+      const card = handoffCard(cardButtons($, el, style), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '')
+      return drawHandoff(el, fit(e.viewport), handoff, card, `h${e.props.tool_use_id}`, columnsOf(e.viewport) - markerRoom(style))
+    })
+    on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
+      if (e.props.tool !== HANDOFF_TOOL || e.props.isErrored) return next(e)
+      const { Box } = $.ui.resolve(e)
+      return <Box />
+    })
+    on('tool.call', { tool: HANDOFF_TOOL }, async (_$, e) => {
+      const handoff = toolHandoff(e)
+      if (!handoff.ok) return { deny: [...handoff.problems.map(problem => `handoff: ${problem}`), `handoff: nothing was shown; call it again with the problems fixed (${HANDOFF_FORMAT} for terminal commands)`].join('\n') }
+      return { result: 'Shown to the user as a card at this point of your reply, with a copy button, a button that asks you to explain it, and a run button for session "here" entries. Do not repeat the command.' }
+    })
+  }
   if (options.toolRows !== false) {
     on('ui.render', { component: 'ToolProgress' }, async ($, e, next) => {
       const tool = callTools.get(e.props.tool_use_id)
@@ -1009,6 +1088,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     terminal = await probe($, style, probes)
     void latexEngine($, latex)
+    if (style.handoff) await registerHandoffTool($)
     const started = await next(e)
     if (style.stepMark) await readTurnSteps($)
     await $.command
@@ -1087,7 +1167,7 @@ export const register: Register = (on, options) => {
   })
 
   let landing = ''
-  const currentOf = (step: SetupStep): string => (step.key === 'theme' ? (options.theme === 'random' ? 'random' : picked.theme) : String(style[step.key]))
+  const currentOf = (step: SetupStep): string => (step.key === 'theme' ? (options.theme === 'random' ? 'random' : picked.theme) : setupValueOf(style, step.key))
 
   on('ui.focus', async ($, e, next) => {
     if (e.component === 'Pane' && e.requestId === SETUP_PANE && e.element?.startsWith(SETUP_PICK)) await update($, setupFocus, () => e.element!.slice(e.element!.indexOf(':', SETUP_PICK.length) + 1))
@@ -1117,7 +1197,7 @@ export const register: Register = (on, options) => {
       if (land) landSetupFocus($, land)
     }
     const base = { ...forSurface(fit(e.viewport), e.surface, await linkReach($, probes, style)), copyButtons: false, pathLinks: false }
-    const view: SetupView = { el: $.ui.resolve(e), base, options, at, step, current: currentOf(step), columns: e.props.bodyColumns, rows: e.props.scroll.bodyRows, pick: value => void pickInPane($, picked, at, value, currentOf) }
+    const view: SetupView = { el: $.ui.resolve(e), base, options, at, step, current: currentOf(step), columns: e.props.bodyColumns, rows: e.props.scroll.bodyRows, cards: { open: await read($, unfolded), runs: await read($, handoffRuns) }, pick: value => void pickInPane($, picked, at, value, currentOf) }
     return setupKeyboardPane($, view, await read($, setupFocus), picked.theme)
   })
 
@@ -1131,7 +1211,7 @@ export const register: Register = (on, options) => {
     if (found) {
       const el = $.ui.resolve(e)
       const base = { ...forSurface(fit(e.viewport), e.surface, await linkReach($, probes, style)), copyButtons: false, pathLinks: false }
-      return <el.Box flexDirection="column" rowGap={1}>{drawSetup($, el, base, options, found, columnsOf(e.viewport))}</el.Box>
+      return <el.Box flexDirection="column" rowGap={1}>{drawSetup($, el, base, options, found, columnsOf(e.viewport), { open: await read($, unfolded), runs: await read($, handoffRuns) })}</el.Box>
     }
     if (e.props.command === 'prismantis' && e.props.text.trim().endsWith(DIFFS_TEXT)) {
       const el = $.ui.resolve(e)
@@ -1159,7 +1239,7 @@ export const register: Register = (on, options) => {
     const pictures = await picturesOf($, style, probes, e.surface, blocks)
     const open = await read($, unfolded)
     const surfaceStyle = await withFoundPaths($, pathChecks, forSurface(fit(e.viewport), e.surface, reach), blocks)
-    return <Box flexDirection="column" rowGap={1} {...fullWidth(e.props.text)}>{drawMarkdown($, el, surfaceStyle, blocks, columnsOf(e.viewport), math, pictures, undefined, open, { id: e.requestId, press: reach.marks, wholeReply: blocks })}</Box>
+    return <Box flexDirection="column" rowGap={1} {...fullWidth(e.props.text)}>{drawMarkdown($, el, surfaceStyle, blocks, columnsOf(e.viewport), math, pictures, undefined, open, { id: e.requestId, press: reach.marks, wholeReply: blocks, runs: await read($, handoffRuns) })}</Box>
   })
 
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
@@ -1217,7 +1297,7 @@ export const register: Register = (on, options) => {
     const isSummary = e.props.isSummary === true
     const isStepped = await isStepRow($, style, e.requestId, e.props.text, isSummary)
     const drawn: Style = { ...surfaceStyle, ...(narration ? { narration } : {}), ...(isStepped && isSummary ? { dimProse: true } : {}) }
-    const notes = { id: e.requestId, press: reach.marks, wholeReply: blocks }
+    const notes = { id: e.requestId, press: reach.marks, wholeReply: blocks, runs: await read($, handoffRuns) }
     const tail = rest === null || rest.length === 0 ? null : await drawRest($, el, latex, probes, drawn, e.surface, { blocks: rest, columns, reply, open, notes })
     const message = (
       <Box key="msg" flexDirection="row">

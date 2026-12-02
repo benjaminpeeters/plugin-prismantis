@@ -13,6 +13,7 @@ export const clipboardEnv = (on: On, platform: 'macos' | 'other', environment: R
 
 export const startSession = async ($: Engine, on: On) => {
   on('session.start', () => ({ cwd: '/tmp' }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__prismantis__${e.name}` } }))
   await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
 }
 
