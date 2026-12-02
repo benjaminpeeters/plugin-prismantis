@@ -3339,7 +3339,7 @@ export const pasteLang = (body: string): string => {
   return /^<[a-z!?]/i.test(s) && />$/.test(s) ? 'markup' : ''
 }
 
-const PASTE = /<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g
+export const PASTE = /<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g
 
 export type DrawPaste = (body: string, key: string) => RenderElement
 

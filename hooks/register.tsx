@@ -11,6 +11,7 @@ import { clipboardCommand } from './clipboard'
 import { FIGURE_HINT } from './figure'
 import type { DiffPalette } from './diff-palettes'
 import { DIFF_PALETTES, DIFFS_TEXT, paletteOptions } from './diff-palettes'
+import { COMPACT_STEPS, RESUME_PROMPT, keptLine, keptMessages, pinnedOutside, withGuidance } from './compaction'
 import { drawDraft, isDraftLang } from './draft'
 import type { AskButton, DetailsFold, HandoffCard, RunButton, RunTarget, SlashCommand } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, HANDOFF_TOOL_SPEC, cardGlyph, drawHandoff, drawnHandoff, explainPrompt, handoffLast, isHandoffLang, toolHandoff } from './handoff'
@@ -389,6 +390,21 @@ const foldButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['re
   if (!faces && !look?.whole) return { folded, faced: false, element: <el.Button key={key} variant="secondary" label={label} onPress={toggle} /> }
   const element = look?.face ? <el.Button key={key} plain label={label} onPress={toggle}>{look.face(folded)}</el.Button> : <el.Button key={key} variant="secondary" label={label} onPress={toggle} />
   return { folded, faced: look?.face !== undefined, element, around: (rows, hover) => <el.Button key={`${key}.rows`} plain label={label} hover={hover} onPress={toggle}>{rows}</el.Button> }
+}
+
+const KEPT_LOOK: FoldLook = { label: 'show', close: 'hide' }
+
+const drawKept = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, kept: string[], id: string) => {
+  const toggle = folder($, el, await read($, unfolded))(id, kept.length, 'kept', KEPT_LOOK)
+  return (
+    <el.Box flexDirection="column">
+      <el.Box key="line" flexDirection="row" columnGap={2}>
+        <el.Text dimColor>{keptLine(kept.length)}</el.Text>
+        {toggle.element}
+      </el.Box>
+      {toggle.folded ? null : <el.Box key="body" flexDirection="column" paddingLeft={2}>{kept.map((line, i) => <el.Text key={`m${i}`} dimColor>{line}</el.Text>)}</el.Box>}
+    </el.Box>
+  )
 }
 
 const rowToggles = (style: Style): boolean => style.diffToggle === 'row' && style.diffFold !== 'none'
@@ -992,6 +1008,17 @@ export const register: Register = (on, options) => {
       return { result: 'Shown to the user as a card at this point of your reply, with a copy button, a button that asks you to explain it, and a run button for session "here" entries. Do not repeat the command.' }
     })
   }
+  if (style.compaction) {
+    on('session.compact', async ($, e, next) => {
+      if (e.agentId !== undefined) return next(e)
+      const steps = COMPACT_STEPS[e.trigger]
+      const result = await next({ ...e, instructions: withGuidance(e.instructions) })
+      if (result.skip !== undefined) return result
+      const pinned = steps.pin ? pinnedOutside(e.messages, result.messages) : undefined
+      if (steps.resume) void $.prompt.submit({ text: RESUME_PROMPT }).catch((err: unknown) => $.ui.toast(`prismantis: could not ask how to continue after compacting: ${reasonOf(err)}`))
+      return pinned === undefined ? result : { ...result, messages: [...result.messages, { role: 'user' as const, text: pinned, toolUses: [] }] }
+    })
+  }
   if (options.toolRows !== false) {
     on('ui.render', { component: 'ToolProgress' }, async ($, e, next) => {
       const tool = callTools.get(e.props.tool_use_id)
@@ -1240,6 +1267,11 @@ export const register: Register = (on, options) => {
     const open = await read($, unfolded)
     const surfaceStyle = await withFoundPaths($, pathChecks, forSurface(fit(e.viewport), e.surface, reach), blocks)
     return <Box flexDirection="column" rowGap={1} {...fullWidth(e.props.text)}>{drawMarkdown($, el, surfaceStyle, blocks, columnsOf(e.viewport), math, pictures, undefined, open, { id: e.requestId, press: reach.marks, wholeReply: blocks, runs: await read($, handoffRuns) })}</Box>
+  })
+
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+    const kept = keptMessages(e.props.text)
+    return kept ? drawKept($, $.ui.resolve(e), kept, `${e.requestId}:kept`) : next(e)
   })
 
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {

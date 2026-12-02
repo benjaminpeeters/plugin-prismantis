@@ -79,6 +79,7 @@ export type Style = {
   found?: ReadonlySet<string>
   diagramHints: boolean
   issueHint: boolean
+  compaction: boolean
   handoff: boolean
   handoffCard: HandoffCardLayout
   handoffPrompt: boolean
@@ -126,7 +127,7 @@ export const RANDOM_THEMES: readonly string[] = PRESET_NAMES.filter(t => !/latte
 
 export const FORK_OPTIONS = [
   'diffWidth', 'diffFold', 'diffTint', 'diffWordTint', 'proseCap', 'toolWidth', 'diffToggle', 'stepMark', 'editErrors', 'editRow', 'createdStyle',
-  'diffBorder', 'diffPath', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
+  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
 ] as const
 
 export type ForkOption = (typeof FORK_OPTIONS)[number]
@@ -254,6 +255,7 @@ export const resolveStyle = (options: PluginOptions): Style => {
     pathLinks: false,
     diagramHints: options.diagramHints !== false && options.mermaid !== false,
     issueHint: options.issueHint !== false,
+    compaction: flag(options, 'compaction'),
     handoff: flag(options, 'handoff'),
     handoffCard: handoffLayout === 'stacked' ? { layout: 'stacked', indent: stackedIndent(options) } : { layout: 'column' },
     handoffPrompt: flag(options, 'handoffPrompt'),

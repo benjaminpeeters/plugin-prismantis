@@ -70,6 +70,7 @@ export const DEFAULTS: PluginOptions = {
   copyButtons: true,
   copyButtonStyle: "inline",
   issueHint: true,
+  compaction: true,
   handoff: true,
   handoffLayout: "stacked",
   handoffIndent: "6",

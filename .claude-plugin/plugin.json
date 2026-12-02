@@ -494,6 +494,12 @@
       "description": "On your first prompt and every tenth after it, tell the model it can offer, after asking you, to open a minimal repro issue on prismantis when you say something drew wrong. About 35 tokens each time.",
       "default": true
     },
+    "compaction": {
+      "type": "boolean",
+      "title": "Compaction guidance",
+      "description": "On every compaction of the main session (/compact with or without instructions, an automatic one, or one a plugin starts), tell the summarizer what the next session needs (goal, status, next step and whether you agreed to it, decisions and failed approaches) and attach your own typed messages after the summary, verbatim, newest first, up to about 2k tokens, pasted blocks cut and replies under three words skipped; a subagent's compaction is left alone. After a /compact you typed, Claude checks the summary against git and the plan file, then asks you how to continue. Off leaves compaction as Claude Code does it.",
+      "default": true
+    },
     "handoff": {
       "type": "boolean",
       "title": "Hand-off cards",
