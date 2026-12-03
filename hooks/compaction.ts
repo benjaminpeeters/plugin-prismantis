@@ -30,7 +30,9 @@ export const RESUME_PROMPT = [
   'Do not start work before the answer. This replaces the note at the end of the summary about continuing without asking.',
 ].join(' ')
 
-type CompactSteps = Readonly<{ pin: boolean; resume: boolean }>
+export const NOTHING_TO_COMPACT = 'Not enough messages to compact.'
+
+type CompactSteps =Readonly<{ pin: boolean; resume: boolean }>
 
 export const COMPACT_STEPS: Readonly<Record<SessionCompactTrigger, CompactSteps>> = {
   manual: { pin: true, resume: true },

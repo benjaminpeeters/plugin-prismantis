@@ -11,7 +11,7 @@ import { clipboardCommand } from './clipboard'
 import { FIGURE_HINT } from './figure'
 import type { DiffPalette } from './diff-palettes'
 import { DIFF_PALETTES, DIFFS_TEXT, paletteOptions } from './diff-palettes'
-import { COMPACT_STEPS, RESUME_PROMPT, keptLine, keptMessages, pinnedOutside, withGuidance } from './compaction'
+import { COMPACT_STEPS, NOTHING_TO_COMPACT, RESUME_PROMPT, keptLine, keptMessages, pinnedOutside, withGuidance } from './compaction'
 import { drawDraft, isDraftLang } from './draft'
 import type { AskButton, DetailsFold, HandoffCard, RunButton, RunTarget, SlashCommand } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, HANDOFF_TOOL_SPEC, cardGlyph, drawHandoff, drawnHandoff, explainPrompt, handoffLast, isHandoffLang, toolHandoff } from './handoff'
@@ -1010,6 +1010,7 @@ export const register: Register = (on, options) => {
   }
   if (style.compaction) {
     on('session.compact', async ($, e, next) => {
+      if (e.messages.length === 0) return { skip: NOTHING_TO_COMPACT }
       if (e.agentId !== undefined) return next(e)
       const steps = COMPACT_STEPS[e.trigger]
       const result = await next({ ...e, instructions: withGuidance(e.instructions) })

@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On, SessionCompactInput, SessionMessage } from 'claude-code'
 
-import { COMPACT_GUIDANCE, COMPACT_STEPS, PIN_HEADER, RESUME_PROMPT, cutPastes, isTyped, keptMessages, pinnedMessages, withGuidance } from '../hooks/compaction'
+import { COMPACT_GUIDANCE, COMPACT_STEPS, NOTHING_TO_COMPACT, PIN_HEADER, RESUME_PROMPT, cutPastes, isTyped, keptMessages, pinnedMessages, withGuidance } from '../hooks/compaction'
 
 const user = (text: string): SessionMessage => ({ role: 'user', text, toolUses: [] })
 const assistant = (text: string): SessionMessage => ({ role: 'assistant', text, toolUses: [] })
@@ -127,6 +127,15 @@ test('a manual compaction gets the guidance, the pinned messages after the summa
   expect(result.messages?.map(m => [m.role, m.text])).toEqual([['assistant', 'the summary'], ['user', `${PIN_HEADER}\n\n› keep the column layout please`]])
   expect(kept()).toEqual([])
   expect(prompts).toEqual([RESUME_PROMPT])
+})
+
+test('a compaction of an empty session is skipped without calling the engine, which refuses empty messages', async ($, on) => {
+  const { seen, prompts, settle } = engine(on)
+  const result = await $.session.compact(compact('manual', []))
+  await settle()
+  expect(result).toEqual({ skip: NOTHING_TO_COMPACT })
+  expect(seen).toEqual([])
+  expect(prompts).toEqual([])
 })
 
 test('an automatic compaction gets the guidance and the pinned messages but no resume prompt', async ($, on) => {
