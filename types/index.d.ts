@@ -12,6 +12,18 @@ export type TurnWindow = { turnId: string; start: number; tool?: number; end?: n
 
 export type RunMark = 'ran' | 'failed'
 
+export type Verdict = 'passed' | 'failed'
+
+export type TrialDelivery = { delivered: true } | { delivered: false; reason: string }
+
+export type TrialRun = { run: number; feature: string; picks: Record<string, number>; checks: Record<string, Verdict>; to: string | null; delivery: TrialDelivery | null }
+
+export type TrialState = { runs: TrialRun[]; band: number | null }
+
+export type ContinuingStep = { turnId: string; index: number; at: number; end?: number }
+
+export type HandoffFlow = { continued: Record<string, true>; ends: Record<string, { id: string; input: unknown }[]>; mixed: Record<string, true> }
+
 declare module 'claude-code' {
   interface EngineInterface {
     prismantis: Prismantis<RenderSurface, RenderElement>
@@ -22,11 +34,16 @@ declare module 'claude-code' {
       dir: string
       unfolded: string[]
       handoffRuns: Record<string, RunMark>
+      stepsStatus: Record<string, Verdict>
+      trialState: TrialState
       sent: { text: string; at: number }[]
       turnEnds: { durationMs: number; at: number }[]
       replies: { durationMs: number; at: number; text: string }[]
       turnSteps: Record<string, true>
       turnWindows: TurnWindow[]
+      handoffFlow: HandoffFlow
+      continuingSteps: ContinuingStep[]
+      placeOrder: string[]
       setupAt: number
       setupFocus: string
       setupLand: string

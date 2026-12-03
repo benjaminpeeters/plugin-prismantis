@@ -1,0 +1,223 @@
+import type { SessionMessage } from 'claude-code'
+import { expect, test } from 'claude-code/testing'
+
+import { HANDOFF_TOOL } from '../hooks/handoff'
+import type { Places } from '../hooks/places'
+import { headingColor } from '../hooks/render'
+import { STEPS_SAMPLE, STEPS_TOOL, answerText, stepsResult, toolSteps } from '../hooks/steps'
+import { PLACE_STYLES, STEPS_TITLES, resolveStyle } from '../hooks/theme'
+import { labelled } from './buttons'
+import { recordCopies, recordToasts } from './clipboard-env'
+import { DEFAULTS } from './manifest-defaults'
+
+const SAMPLE = STEPS_SAMPLE
+
+const NONE: Places = new Map()
+
+const problemsOf = (input: unknown, earlier: Places = NONE): string => {
+  const read = toolSteps(input, earlier)
+  return read.ok ? '' : read.problems.join('\n')
+}
+
+const withStep = (i: number, step: Record<string, unknown>) => ({ ...SAMPLE, steps: SAMPLE.steps.map((s, n) => (n === i ? step : s)) })
+
+test('the sample set is valid tool input, read back as written', () => {
+  expect(toolSteps(SAMPLE, NONE)).toEqual({ ok: true, set: STEPS_SAMPLE })
+})
+
+test('a step at a place nothing opened is refused, naming the place and how to fix it', () => {
+  const problems = problemsOf(withStep(2, { kind: 'claude', text: '/prismantis runtest v1 card', where: 'Test Z session' }))
+  expect(problems).toMatch(/steps\[2\]\.where "Test Z session" is a place nothing opened/)
+})
+
+test('a place opened before this call can be used, and still has its kind', () => {
+  const earlier: Places = new Map([['Session #2', 'claude'], ['Shell #3', 'terminal']])
+  const next = { label: 'C', steps: [{ kind: 'claude', text: '/exit', where: 'Session #2' }, { kind: 'terminal', text: 'ls', where: 'Shell #3' }] }
+  expect(toolSteps(next, earlier).ok).toBe(true)
+  expect(problemsOf({ steps: [{ kind: 'terminal', text: 'ls', where: 'Session #2' }] }, earlier)).toMatch(/is a terminal command in Session #2, a Claude session/)
+})
+
+test('a terminal command is refused in this session: it runs in a named terminal', () => {
+  expect(problemsOf(withStep(5, { kind: 'terminal', text: 'cage new demo', where: 'here' }))).toMatch(/steps\[5\] is a terminal command in this session: a terminal command runs in a terminal/)
+})
+
+test('a Claude Code input is refused in a terminal place, and must be one line starting with /', () => {
+  expect(problemsOf(withStep(2, { kind: 'claude', text: '/prismantis runtest v1 card', where: 'Shell #2' }))).toMatch(/Claude Code input in Shell #2, a terminal/)
+  expect(problemsOf(withStep(2, { kind: 'claude', text: 'run the test', where: 'Session #2' }))).toMatch(/is not a Claude Code input .*use kind type for a prompt/)
+})
+
+test('every step says where it happens, a tell step included, and a tell step is answered here', () => {
+  expect(problemsOf(withStep(3, { kind: 'do', text: 'Press ▷ pane' }))).toMatch(/steps\[3\]\.where is missing: every card says where it happens/)
+  expect(problemsOf({ steps: [{ kind: 'tell', text: 'Did it work?' }] })).toMatch(/steps\[0\]\.where is missing/)
+  expect(toolSteps({ steps: [{ kind: 'tell', text: 'Did it work?', where: 'this session' }] }, NONE)).toEqual({ ok: true, set: { steps: [{ kind: 'tell', text: 'Did it work?', where: 'here' }] } })
+  expect(problemsOf(withStep(6, { kind: 'tell', text: 'Seen it?', where: 'Shell #3' }))).toMatch(/steps\[6\] is a tell step in Shell #3/)
+})
+
+test('any terminal is refused in a set of more than one step; a lone terminal step may use it', () => {
+  expect(problemsOf(withStep(5, { kind: 'terminal', text: 'ls -laR /tmp/prismantis-runs/', where: 'any terminal' }))).toBe('steps[5].where "any terminal" is only for a lone terminal command, not a step in a sequence: name the terminal (opens on the card that brings it up) and use that name')
+  expect(toolSteps({ steps: [{ kind: 'terminal', text: 'sudo apt install gum', where: 'any terminal' }] }, NONE)).toEqual({ ok: true, set: { steps: [{ kind: 'terminal', text: 'sudo apt install gum', where: 'any terminal' }] } })
+  expect(problemsOf({ steps: [{ kind: 'do', text: 'Close it', where: 'any terminal' }] })).toMatch(/is only for a terminal command/)
+})
+
+test('tell steps come last', () => {
+  const steps = [{ kind: 'tell', text: 'Did it work?', where: 'here' }, { kind: 'check', text: 'It works', where: 'here' }]
+  expect(problemsOf({ steps })).toMatch(/steps\[1\] comes after a tell step: tell steps come last/)
+  expect(problemsOf({ steps: ['x', ...steps] })).toMatch(/steps\[2\] comes after a tell step/)
+})
+
+test('a place name must tell places apart, and opens once per call', () => {
+  for (const name of ['another session', 'a new terminal tab', 'here', 'the other tab']) {
+    expect(problemsOf(withStep(0, { kind: 'do', text: 'Open a new terminal tab', where: 'Shell #2', opens: { name, is: 'terminal' } }))).toMatch(/does not tell places apart/)
+  }
+  expect(problemsOf(withStep(4, { kind: 'do', text: 'Open a new terminal tab', where: 'Shell #2', opens: { name: 'Shell #2', is: 'terminal' } }))).toMatch(/"Shell #2" is already open in this call/)
+})
+
+test('answers belong to tell steps, and a reply names the step by the set label', () => {
+  expect(problemsOf(withStep(3, { kind: 'do', text: 'Press ▷ pane', where: 'Session #2', answers: ['done'] }))).toMatch(/answers is only for a tell step/)
+  expect(answerText(STEPS_SAMPLE, 6, 'folder present')).toBe('2.7: folder present')
+  expect(answerText({ title: 'Setup', steps: STEPS_SAMPLE.steps }, 6, 'yes')).toBe('Setup, step 7: yes')
+  expect(stepsResult(STEPS_SAMPLE)).toBe('Shown to the user as numbered step cards, 2.1 to 2.7, each with its place. Their answers to 2.7 come back in their next message, as "2.7: <answer>". Do not repeat the steps in your reply.')
+})
+
+const opened = (id: string, tool: string, input: object): SessionMessage => ({ role: 'assistant', text: '', toolUses: [{ tool_use_id: id, tool, input: input as Record<string, unknown> }] })
+
+test('the steps tool call checks places against the earlier steps and handoff calls of the session', async ($, on) => {
+  const install = { entries: [{ kind: 'terminal', command: 'ls', where: 'Install shell', opens: { name: 'Install shell', is: 'terminal' }, purpose: 'lists' }] }
+  on('session.messages', () => ({ value: [{ role: 'user', text: 'test it', toolUses: [] }, opened('s1', STEPS_TOOL, SAMPLE), opened('h1', HANDOFF_TOOL, install)] }))
+  const later = await $.tool.call({ tool: STEPS_TOOL, tool_use_id: 's2', label: 'C', steps: [{ kind: 'claude', text: '/exit', where: 'Session #2' }, { kind: 'terminal', text: 'ls', where: 'Install shell' }] } as never)
+  expect(later.deny).toBeUndefined()
+  expect(String(later.result)).toMatch(/^Shown to the user as numbered step cards, C1 to C2/)
+  const refused = await $.tool.call({ tool: STEPS_TOOL, tool_use_id: 's3', steps: [{ kind: 'terminal', text: 'ls', where: 'Test C shell' }] } as never)
+  expect(refused.deny).toMatch(/^steps: steps\[0\]\.where "Test C shell" is a place nothing opened/)
+  expect(refused.deny).toMatch(/call it again with the problems fixed/)
+})
+
+
+const stepsRow = (input: unknown, surface: 'terminal' | 'desktop', columns = 110) => ({
+  plugin: 'prismantis',
+  surface,
+  viewport: { columns, rows: 60 },
+  component: 'ToolUse',
+  props: { tool_use_id: 't-1', tool: STEPS_TOOL, input, output: 'ok', isRunning: false, isErrored: false, isInterrupted: false },
+})
+
+const PLACE_NAMES = ['Shell #2', 'Session #2', 'Shell #3', 'this session']
+
+for (const placeStyle of PLACE_STYLES) {
+  test(`placeStyle ${placeStyle} draws every place in a color of its own, the + of an opening step in that color`, { options: { placeStyle } }, async $ => {
+    const ui = await $.ui.mount(stepsRow(SAMPLE, 'terminal') as never)
+    const padded = placeStyle === 'chip' || placeStyle === 'tint'
+    const nodes = await Promise.all(PLACE_NAMES.map(name => ui.findAll({ type: 'Text', text: new RegExp(padded ? `^ ${name} $` : `^${name}$`) })))
+    for (const found of nodes) expect(found.length).toBeGreaterThan(0)
+    const colors = nodes.map(found => new Set(found.map(node => (placeStyle === 'chip' ? node.props.backgroundColor : node.props.color))))
+    for (const color of colors) expect(color.size).toBe(1)
+    expect(new Set(colors.flatMap(color => [...color])).size).toBe(4)
+    for (const node of nodes.flat()) {
+      if (placeStyle === 'underline') expect([node.props.underline, node.props.backgroundColor]).toEqual([true, undefined])
+      if (placeStyle === 'chip' || placeStyle === 'tint') expect(node.props.backgroundColor).toBeDefined()
+      if (placeStyle === 'text') expect([node.props.bold, node.props.backgroundColor]).toEqual([true, undefined])
+    }
+    const pluses = await ui.findAll({ type: 'Text', text: /^ \+$/ })
+    expect(pluses.map(node => node.props.color)).toEqual(
+      ['Shell #2', 'Session #2', 'Shell #3'].map(name => (placeStyle === 'chip' ? nodes[PLACE_NAMES.indexOf(name)]![0]!.props.backgroundColor : nodes[PLACE_NAMES.indexOf(name)]![0]!.props.color)),
+    )
+    await ui.unmount()
+  })
+}
+
+test('a drawn steps call with a tell step at a named place is refused, and its row falls back without throwing or drawing a step card', async ($, on) => {
+  const input = { steps: [{ kind: 'tell', text: 'Seen it?', where: 'Shell #9' }] }
+  expect(toolSteps(input, 'drawn')).toEqual({ ok: false, problems: ['steps[0] is a tell step in Shell #9: what the user tells you is typed here; give where "here"'] })
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  const ui = await $.ui.mount(stepsRow(input, 'terminal') as never)
+  expect(await ui.find({ type: 'Text', text: /^1$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^○$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: every step is numbered with the set label, its badge line names its place, and a + beside the marker marks a step that opens one`, async $ => {
+    const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
+    for (const n of [1, 2, 3, 4, 5, 6, 7]) expect(await ui.find({ type: 'Text', text: new RegExp(`^2\\.${n}$`) })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^where$/ })).toBeUndefined()
+    for (const name of PLACE_NAMES) expect(await ui.find({ type: 'Text', text: new RegExp(`^${name}$`) })).toBeTruthy()
+    expect(await ui.findAll({ type: 'Text', text: /^ \+$/ })).toHaveLength(3)
+    expect(await ui.find({ type: 'Text', text: /, a terminal|a Claude session|another session/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test(`${surface}: a command step is the hand-off card: its badge, prompt sign, explain and copy icons`, async $ => {
+    const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
+    expect(await ui.find({ type: 'Text', text: /^Claude Command$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^Terminal$/ })).toBeTruthy()
+    expect(await ui.findAll({ type: 'Text', text: /^\$$/ })).toHaveLength(2)
+    expect(await ui.find({ type: 'Text', text: /^❯$/ })).toBeTruthy()
+    expect(await labelled(ui, 'explain /prismantis runtest v1 card')).toBeTruthy()
+    expect(await labelled(ui, 'explain ls -laR /tmp/prismantis-runs/')).toBeTruthy()
+    expect(await labelled(ui, 'run /prismantis runtest v1 card')).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test(`${surface}: each card sits in the reply text's column, the number before it, the two as wide as that text`, { options: { proseCap: true, proseWidth: '80' } }, async $ => {
+    const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
+    const boxes = await ui.findAll({ type: 'Box' })
+    expect(boxes.some(box => box.props.paddingLeft === 2)).toBe(true)
+    expect(boxes.filter(box => box.props.width === 80 - '2.7'.length - 2 && box.props.borderStyle === 'round')).toHaveLength(7)
+    await ui.unmount()
+  })
+
+  test(`${surface}: the marker under a step number cycles not done, done, failed, not done`, async $ => {
+    const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
+    expect(await ui.findAll({ type: 'Text', text: /^○$/ })).toHaveLength(7)
+    await ui.press({ key: 'st-1.status0' })
+    expect(await ui.findAll({ type: 'Text', text: /^✓$/ })).toHaveLength(1)
+    await ui.press({ key: 'st-1.status0' })
+    expect(await ui.findAll({ type: 'Text', text: /^✗$/ })).toHaveLength(1)
+    await ui.press({ key: 'st-1.status0' })
+    expect(await ui.findAll({ type: 'Text', text: /^○$/ })).toHaveLength(7)
+    await ui.unmount()
+  })
+
+  test(`${surface}: an answer button puts the step's reply in the prompt, after what is typed`, async ($, on) => {
+    const filled: { text: string; mode?: string }[] = []
+    on('prompt.read', () => ({ value: { text: 'B2 was slow', cursor: 11 } }) as never)
+    on('prompt.fill', (_$, e) => {
+      filled.push({ text: e.text, ...(e.mode ? { mode: e.mode } : {}) })
+      return { isFilled: true } as never
+    })
+    recordToasts(on)
+    const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
+    await ui.press({ key: 'st-1.answer6.0' })
+    expect(filled).toEqual([{ text: '\n2.7: folder present', mode: 'append' }])
+    await ui.unmount()
+  })
+
+  test(`${surface}: a command step copies its exact text; a Claude Code input for this session also runs`, async ($, on) => {
+    const copies = recordCopies(on)
+    recordToasts(on)
+    const here = { label: 'A', steps: [{ kind: 'claude', text: '/reload-plugins', where: 'here' }] }
+    const ui = await $.ui.mount(stepsRow(here, surface) as never)
+    expect(await labelled(ui, 'run /reload-plugins')).toBeTruthy()
+    await ui.press({ key: 'st-1.copy0' })
+    expect(copies).toEqual(['/reload-plugins'])
+    await ui.unmount()
+  })
+}
+
+for (const title of STEPS_TITLES) {
+  test(`stepsTitle ${title} draws the set title above the cards`, { options: { stepsTitle: title } }, async $ => {
+    const ui = await $.ui.mount(stepsRow(SAMPLE, 'terminal') as never)
+    const color = headingColor(resolveStyle({ ...DEFAULTS, stepsTitle: title }).theme, 2)
+    const named = await ui.find({ type: 'Text', text: /^Test #2: runner temp files/ })
+    expect(named).toBeTruthy()
+    const bands = (await ui.findAll({ type: 'Box' })).filter(box => box.props.backgroundColor !== undefined && box.props.width !== undefined)
+    if (title === 'strip') expect(bands.map(box => box.props.backgroundColor)).toEqual([color])
+    if (title === 'tint') expect(bands.map(box => box.props.backgroundColor)).toHaveLength(1)
+    if (title === 'tint') expect(named?.props.color).toBe(color)
+    if (title === 'rule') expect(await ui.find({ type: 'Text', text: /^─+$/ })).toBeTruthy()
+    await ui.unmount()
+  })
+}

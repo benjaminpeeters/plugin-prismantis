@@ -1,0 +1,301 @@
+import type { ElementTable, RenderElement } from 'claude-code'
+
+import type { RunMark } from '../types'
+import type { CardKind, Opening } from './places'
+import { HERE, opensElsewhere } from './places'
+import type { CopyButton } from './render'
+import { fitText, foldRows, inkOn, previewBand, shellSegments, softBand, width } from './render'
+import type { PlaceStyle, Style } from './theme'
+
+export type SlashCommand = { command: string; args: string }
+
+export type RunTarget = { line: string; key: string; mark: string }
+
+export type RunButton = (slash: SlashCommand, target: RunTarget) => RenderElement | null
+
+export type AskButton = (command: string, key: string) => RenderElement | null
+
+export type FillButton = (text: string, label: string, key: string) => RenderElement
+
+export type DetailsFold = (id: string, key: string, noun: string) => { folded: boolean; element: RenderElement } | null
+
+export type LineKind = 'why' | 'expect' | 'failure' | 'warning'
+
+export type Line = { kind: LineKind | null; text: string }
+
+export type CardEntry = { kind: CardKind; text: string; where?: string; opens?: Opening; lines: Line[]; details?: string; answers?: string[] }
+
+export type CardTools = { copy: CopyButton; run: RunButton; ask: AskButton; fill: FillButton; fold: DetailsFold; marks: Readonly<Record<string, RunMark>>; scope: string; places: readonly string[] }
+
+const SLASH_NAME = '/([\\w:-]+)'
+
+export const SLASH = new RegExp(`^${SLASH_NAME}(?:\\s+([\\s\\S]*))?$`)
+
+const SLASH_HEAD = new RegExp(`^(${SLASH_NAME})(.*)$`)
+
+export const cardGlyph = (glyph: string): string => ` ${glyph} `
+
+export const runnable = (e: CardEntry): SlashCommand | undefined => {
+  if (e.kind !== 'claude' || (e.where !== undefined && e.where !== HERE) || e.text.includes('\n')) return undefined
+  const match = SLASH.exec(e.text)
+  return match ? { command: match[1]!, args: (match[2] ?? '').trim() } : undefined
+}
+
+export const isCommand = (kind: CardKind): boolean => kind === 'claude' || kind === 'terminal'
+
+const hasText = (kind: CardKind): boolean => isCommand(kind) || kind === 'type'
+
+const BADGE: Record<CardKind, string> = { claude: 'Claude Command', terminal: 'Terminal', type: 'Type', do: 'Do', check: 'Check', tell: 'Tell me' }
+
+export const PROMPT: Record<CardKind, string> = { claude: '❯', terminal: '$', type: '»', do: '', check: '', tell: '' }
+
+const PLACE_TOKENS = ['codeString', 'codeFlag', 'path', 'emphasis', 'codeCommand', 'number', 'link', 'heading'] as const
+
+export const FRAME = 4
+
+export const GAPS = 2
+
+export const PROMPT_WIDTH = 2
+
+export const MARK_WIDTH = 1
+
+export const MIN_COMMAND_ROOM = 10
+
+const LABELS = { why: 'why', expect: 'expect', failure: 'error', warning: 'warn' } as const
+
+const LABEL_WIDTH = Math.max(...Object.values(LABELS).map(label => label.length))
+
+const LABEL_GAP = 1
+
+export type Painted = (where: string | undefined) => string | undefined
+
+export const paintPlaces = (style: Style, entries: readonly CardEntry[], known: readonly string[]): Painted => {
+  const t = style.theme
+  const order = [...known]
+  for (const e of entries) {
+    for (const name of [e.where, e.opens?.name]) if (name && name !== HERE && !order.includes(name)) order.push(name)
+  }
+  const here = accentOf(style)
+  const colors = [...new Set(PLACE_TOKENS.map(token => t[token]))].filter((color): color is string => color !== undefined && color !== here)
+  return where => (where === undefined ? undefined : where === HERE ? here : colors[order.indexOf(where) % colors.length])
+}
+
+export const accentOf = (style: Style): string | undefined => style.theme.accent ?? style.theme.link
+
+const badgeColor = (style: Style, kind: CardKind): string | undefined => {
+  const t = style.theme
+  switch (kind) {
+    case 'claude':
+      return t.link
+    case 'terminal':
+      return t.codeCommand
+    case 'check':
+      return t.diffAdded
+    case 'tell':
+      return accentOf(style)
+    case 'type':
+    case 'do':
+      return t.strong ?? t.codeText
+  }
+}
+
+const lineColor = ({ theme: t }: Style, kind: LineKind | null): string | undefined => {
+  switch (kind) {
+    case 'expect':
+      return t.diffAdded
+    case 'failure':
+    case 'warning':
+      return t.diffRemoved
+    default:
+      return t.codeComment
+  }
+}
+
+export const lineWidth = (line: Line): number => (line.kind === null ? 0 : LABEL_WIDTH + LABEL_GAP) + width(line.text)
+
+const labelled = ({ Box, Text }: ElementTable, key: string, label: string, content: RenderElement): RenderElement => (
+  <Box key={key} flexDirection="row" columnGap={LABEL_GAP}>
+    <Box width={LABEL_WIDTH} flexShrink={0}><Text dimColor>{label}</Text></Box>
+    <Box width={0} flexGrow={1}>{content}</Box>
+  </Box>
+)
+
+const drawLine = (el: ElementTable, style: Style, line: Line, key: string): RenderElement => {
+  const text = <el.Text color={lineColor(style, line.kind)} wrap="wrap">{line.text}</el.Text>
+  return line.kind === null ? <el.Box key={key}>{text}</el.Box> : labelled(el, key, LABELS[line.kind], text)
+}
+
+const drawDetails = ({ Box, Text }: ElementTable, style: Style, details: string | undefined, fold: DetailsFold, key: string, foldId: string): RenderElement[] => {
+  if (details === undefined) return []
+  const toggle = fold(`${foldId}.details`, `${key}.fold`, 'details')
+  const text = <Box key={`${key}.text`} flexDirection="column">{details.split('\n').map((row, r) => <Text key={`r${r}`} color={style.theme.codeComment} wrap="wrap">{row}</Text>)}</Box>
+  if (toggle === null) return [text]
+  return toggle.folded ? [toggle.element] : [text, toggle.element]
+}
+
+const bandOf = (style: Style): string | undefined => (style.handoffBand && style.background ? previewBand(style.theme, style.background) : undefined)
+
+export const commandExtra = (style: Style): number => (style.handoffPrompt ? PROMPT_WIDTH : 0) + (bandOf(style) ? 2 : 0)
+
+export type Piece = { text: string; color?: string }
+
+const slashPieces = (style: Style, row: string): Piece[] => {
+  const match = SLASH_HEAD.exec(row)
+  return match ? [{ text: match[1]!, color: style.theme.codeCommand }, { text: match[3]!, color: style.theme.codeText }] : [{ text: row, color: style.theme.codeText }]
+}
+
+export const commandPieces = (style: Style, kind: CardKind, row: string): Piece[] => {
+  if (!style.handoffHighlight || kind === 'type') return [{ text: row, color: style.theme.codeText }]
+  if (kind === 'claude') return slashPieces(style, row)
+  return shellSegments(style, row).map(s => ({ text: s.text, color: s.color ?? style.theme.codeText }))
+}
+
+export const foldedCommand = (command: string, room: number, lines: number | null): string | null => {
+  if (lines === null) return null
+  const folded = foldRows(command.split('\n'), room, lines)
+  if (folded === null) return null
+  const kept = folded.wrapped.flatMap((segments, i) => segments.slice(0, folded.keep[i]))
+  return [...kept.slice(0, -1), fitText(`${(kept.at(-1) ?? '').trimEnd()}…`, room)].join('\n')
+}
+
+export type EntryFrame = { key: string; i: number; foldId: string; room: number; badgeWidth: number; runs: boolean; paint: Painted; reply: (answer: string) => string }
+
+const drawText = (el: ElementTable, style: Style, e: CardEntry, tools: CardTools, frame: EntryFrame): RenderElement[] => {
+  const { Box, Text } = el
+  if (!hasText(e.kind)) return [<Box key="text"><Text wrap="wrap">{e.text}</Text></Box>]
+  const band = bandOf(style)
+  const cut = foldedCommand(e.text, frame.room, style.handoffFold)
+  const toggle = cut === null ? null : tools.fold(`${frame.foldId}.command`, `${frame.key}.${frame.i}.cmdfold`, 'full command')
+  const shown = cut !== null && toggle?.folded ? cut : e.text
+  const rows = shown.split('\n').map((row, r) => (
+    <Text key={`r${r}`} wrap="wrap">
+      {commandPieces(style, e.kind, row).map((p, n) => <Text key={`p${n}`} color={p.color}>{p.text}</Text>)}
+    </Text>
+  ))
+  return [
+    <Box key={`${frame.key}.${frame.i}.command`} flexDirection="row" backgroundColor={band} paddingX={band ? 1 : 0}>
+      {style.handoffPrompt ? <Box key="prompt" width={PROMPT_WIDTH} flexShrink={0}><Text dimColor>{PROMPT[e.kind]}</Text></Box> : null}
+      <Box key="rows" width={0} flexGrow={1} flexDirection="column">{rows}</Box>
+    </Box>,
+    ...(toggle ? [toggle.element] : []),
+  ]
+}
+
+export const markCell = ({ Box, Text }: ElementTable, style: Style, mark: RunMark | undefined): RenderElement => {
+  const glyph = mark === 'ran' ? '✓' : mark === 'failed' ? '✗' : ''
+  return <Box key="mark" width={MARK_WIDTH} flexShrink={0}><Text color={mark === 'ran' ? style.theme.diffAdded : style.theme.diffRemoved}>{glyph}</Text></Box>
+}
+
+export const runMark = (scope: string, key: string, i: number): string => `${scope}${key}.run${i}`
+
+export const runCellWidth = (style: Style): number => MARK_WIDTH + width(cardGlyph(style.runIcon))
+
+export const buttonsWidth = (style: Style, kinds: readonly CardKind[], runs: boolean): number => {
+  if (!kinds.some(hasText)) return 0
+  const asks = kinds.some(isCommand)
+  const glyphs = (runs ? cardGlyph(style.runIcon) : '') + (asks ? cardGlyph(style.explainIcon) : '') + (style.copyButtons ? cardGlyph(style.copyIcon) : '')
+  return 2 + width(glyphs) + (runs ? MARK_WIDTH : 0)
+}
+
+const drawButtons = (el: ElementTable, style: Style, e: CardEntry, tools: CardTools, frame: EntryFrame): RenderElement | null => {
+  if (!hasText(e.kind)) return null
+  const { Box } = el
+  const slash = runnable(e)
+  const mark = runMark(tools.scope, frame.key, frame.i)
+  const spacer = frame.runs ? <Box key="mark" width={runCellWidth(style)} flexShrink={0} /> : null
+  return (
+    <Box key="buttons" flexShrink={0} flexDirection="row">
+      {slash ? markCell(el, style, tools.marks[mark]) : spacer}
+      {slash ? tools.run(slash, { line: e.text, key: `${frame.key}.run${frame.i}`, mark }) : null}
+      {isCommand(e.kind) ? tools.ask(e.text, `${frame.key}.ask${frame.i}`) : null}
+      {tools.copy(e.text, `${frame.key}.copy${frame.i}`)}
+    </Box>
+  )
+}
+
+const placeLabel = (where: string): string => (where === HERE ? 'this session' : where)
+
+type Seg = { text: string } | { place: string }
+
+const PLACE_EXTRA: Record<PlaceStyle, number> = { underline: 0, chip: 2, tint: 2, text: 0 }
+
+const placeSegs = (e: CardEntry): Seg[] => {
+  if (e.where === undefined) return []
+  const opened = opensElsewhere(e.where, e.opens) ? [{ text: '  → ' }, { place: e.opens.name }] : []
+  return [{ text: '  in ' }, { place: e.where }, ...opened]
+}
+
+const segsWidth = (style: Style, segs: readonly Seg[]): number =>
+  segs.reduce((sum, seg) => sum + ('text' in seg ? width(seg.text) : width(placeLabel(seg.place)) + PLACE_EXTRA[style.placeStyle]), 0)
+
+const drawPlace = ({ Text }: ElementTable, style: Style, color: string | undefined, name: string, key: string): RenderElement => {
+  switch (style.placeStyle) {
+    case 'chip': {
+      const ink = inkOn(color)
+      return <Text key={key} bold backgroundColor={color} color={ink} inverse={ink === undefined}>{` ${name} `}</Text>
+    }
+    case 'tint':
+      return <Text key={key} bold backgroundColor={softBand(color, style.background)} color={color}>{` ${name} `}</Text>
+    case 'text':
+      return <Text key={key} bold color={color}>{name}</Text>
+    case 'underline':
+      return <Text key={key} underline color={color}>{name}</Text>
+  }
+}
+
+const drawSegs = (el: ElementTable, style: Style, paint: Painted, segs: readonly Seg[]): RenderElement[] =>
+  segs.map((seg, n) => ('text' in seg ? <el.Text key={`g${n}`} dimColor>{seg.text}</el.Text> : drawPlace(el, style, paint(seg.place), placeLabel(seg.place), `g${n}`)))
+
+export const badgeWidthOf = (style: Style, e: CardEntry): number => width(BADGE[e.kind]) + segsWidth(style, placeSegs(e))
+
+const drawBadge = (el: ElementTable, style: Style, e: CardEntry, frame: EntryFrame): RenderElement => {
+  const { Text } = el
+  return (
+    <Text key="badge" wrap="wrap">
+      <Text key="kind" bold color={badgeColor(style, e.kind)}>{BADGE[e.kind]}</Text>
+      {drawSegs(el, style, frame.paint, placeSegs(e))}
+    </Text>
+  )
+}
+
+const drawAnswers = (el: ElementTable, e: CardEntry, tools: CardTools, frame: EntryFrame): RenderElement[] => {
+  const answers = e.answers ?? []
+  if (!answers.length) return []
+  return [<el.Box key="answers" flexDirection="row" flexWrap="wrap" columnGap={1}>{answers.map((answer, n) => tools.fill(frame.reply(answer), answer, `${frame.key}.answer${frame.i}.${n}`))}</el.Box>]
+}
+
+export const drawEntry = (el: ElementTable, style: Style, e: CardEntry, tools: CardTools, frame: EntryFrame): RenderElement => {
+  const { Box } = el
+  const layout = style.handoffCard
+  const body = [
+    ...drawText(el, style, e, tools, frame),
+    ...e.lines.map((line, n) => drawLine(el, style, line, `n${n}`)),
+    ...drawDetails(el, style, e.details, tools.fold, `${frame.key}.${frame.i}`, frame.foldId),
+    ...drawAnswers(el, e, tools, frame),
+  ]
+  if (layout.layout === 'column') {
+    return (
+      <Box key={`${frame.key}.${frame.i}`} flexDirection="row" columnGap={GAPS}>
+        <Box width={frame.badgeWidth} flexShrink={0}>{drawBadge(el, style, e, frame)}</Box>
+        <Box width={0} flexGrow={1} flexDirection="column">{body}</Box>
+        {drawButtons(el, style, e, tools, frame)}
+      </Box>
+    )
+  }
+  return (
+    <Box key={`${frame.key}.${frame.i}`} flexDirection="column">
+      <Box flexDirection="row" columnGap={GAPS}>
+        <Box flexGrow={1}>{drawBadge(el, style, e, frame)}</Box>
+        {drawButtons(el, style, e, tools, frame)}
+      </Box>
+      <Box flexDirection="column" paddingLeft={layout.indent}>{body}</Box>
+    </Box>
+  )
+}
+
+export const besideText = (style: Style, badgeWidth: number, buttons: number): number => (style.handoffCard.layout === 'column' ? badgeWidth + GAPS + buttons : style.handoffCard.indent)
+
+export const textRoom = (style: Style, inner: number, badgeWidth: number, buttons: number): number => Math.max(MIN_COMMAND_ROOM, inner - besideText(style, badgeWidth, buttons) - commandExtra(style))
+
+export const entryWidth = (style: Style, e: CardEntry): number =>
+  Math.max(0, ...e.text.split('\n').map(row => width(row) + (hasText(e.kind) ? commandExtra(style) : 0)), ...e.lines.map(lineWidth))

@@ -1,0 +1,301 @@
+import type { ElementTable, RenderElement } from 'claude-code'
+
+import type { Verdict } from '../types'
+import type { CardEntry, CardTools, Line, Painted } from './cards'
+import { FRAME, GAPS, accentOf, badgeWidthOf, buttonsWidth, drawEntry, paintPlaces, runnable, textRoom } from './cards'
+import type { CardKind, Opened, Opening, Places, TerminalWhere, Where } from './places'
+import { CARD_KINDS, HERE, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf } from './places'
+import { headingColor, inkOn, softBand, width } from './render'
+import type { Style } from './theme'
+
+type StepLines = { text: string; note?: string; warning?: string }
+
+export type Step = StepLines &
+  ({ kind: Exclude<CardKind, 'tell' | 'terminal'>; where: Where; opens?: Opening } | { kind: 'terminal'; where: TerminalWhere; opens?: Opening } | { kind: 'tell'; where: typeof HERE; answers?: string[] })
+
+export type StepSet = { title?: string; label?: string; steps: Step[] }
+
+export type Steps = { ok: true; set: StepSet } | { ok: false; problems: string[] }
+
+const STEPS_TOOL_NAME = 'steps'
+
+export const STEPS_TOOL = `mcp__prismantis__${STEPS_TOOL_NAME}`
+
+const ANSWER = 40
+
+const LABEL = /^[A-Za-z0-9]{1,3}\.?$/
+
+const STEP_SCHEMA = {
+  kind: {
+    type: 'string',
+    enum: [...CARD_KINDS],
+    description: 'claude: a Claude Code input (one line starting with /); terminal: a command for a terminal shell; type: exact text to type, copied as is; do: a manual action (click X, open a new terminal tab); check: what the user should see now; tell: what the user reports back to you. tell steps come last. A claude or terminal step draws as the same card the handoff tool draws.',
+  },
+  text: { type: 'string', description: 'For claude, terminal and type: the exact command or text, copied as given (a terminal command may span lines). For do, check and tell: the action, what to see, or the question.' },
+  where: WHERE_SCHEMA,
+  opens: OPENS_SCHEMA,
+  note: { type: 'string', maxLength: SHORT_LINE, description: `Optional: one line of at most ${SHORT_LINE} characters on what the step does or why` },
+  warning: { type: 'string', maxLength: SHORT_LINE, description: `Optional: one line of at most ${SHORT_LINE} characters the user must not miss (timing, a risk)` },
+  answers: {
+    type: 'array',
+    items: { type: 'string', maxLength: ANSWER },
+    maxItems: 6,
+    description: `tell only, optional: ready replies, each at most ${ANSWER} characters; a click puts "<step>: <answer>" in this session's prompt`,
+  },
+} as const
+
+type StepField = keyof typeof STEP_SCHEMA
+
+const STEP_FIELDS = Object.keys(STEP_SCHEMA) as StepField[]
+
+export const STEPS_TOOL_SPEC = {
+  name: STEPS_TOOL_NAME,
+  description: [
+    'Hand the user one set of things to do themselves, in order: numbered step cards under the set title, every card saying where it happens.',
+    'Call it whenever the user has to do more than one thing, or anything in another place than this session, such as a test to run by hand. One call per set (one test, one setup); do not split a set over prose and calls.',
+    'Every action is its own step, in the order the user does it: opening a terminal tab or a session, each command, each click, each thing to look at. Text the user types is a step with the exact text.',
+    'Places: every step gives where. "here" is this session; "any terminal" is refused in a set of more than one step. Any other place is opened by a step whose opens names it; that step gives the same name in where when it happens in the place it opens (Open a new terminal tab), else where it is done (a terminal command running claude --name opens a Claude session). Later steps give that name in where. A where nothing opened, or a vague one, is refused. Names: name places by kind and number, counted per kind across the conversation: "Shell #1", "Session #1", then "Shell #2"; sets are Test #1, Test #2, with labels 1. and 2.',
+    'What the user must tell you comes last, as tell steps with where "here", each one question; give answers for the likely replies.',
+    'Write at most one line of context before the call and nothing after it that repeats the steps.',
+  ].join(' '),
+  inputSchema: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', maxLength: SHORT_LINE, description: 'Optional: the set\'s name, Test and its number in the conversation, such as "Test #2: runner temp files"' },
+      label: { type: 'string', description: 'Optional: the test\'s number and a dot, such as 2., put before each step number (2.1, 2.2), so a reply can name a step; 1 to 3 letters or digits, optionally ending in a dot' },
+      steps: { type: 'array', minItems: 1, description: 'The steps, in the order the user does them.', items: { type: 'object', properties: STEP_SCHEMA, required: ['kind', 'text', 'where'], additionalProperties: false } },
+    },
+    required: ['steps'],
+    additionalProperties: false,
+  },
+  isDeferred: false,
+}
+
+const isKind = oneOf(CARD_KINDS)
+
+type Read = { where: Where | undefined } & ({ ok: true; step: Step } | { ok: false; problems: string[] })
+
+const answersOf = (at: string, kind: CardKind | undefined, raw: unknown): { answers?: string[]; problems: string[] } => {
+  if (raw === undefined) return { problems: [] }
+  if (kind !== 'tell') return { problems: [`${at}.answers is only for a tell step`] }
+  if (!Array.isArray(raw) || !raw.length) return { problems: [`${at}.answers must be a non-empty list of short replies`] }
+  const problems = raw.flatMap((answer, n) => oneLine(at, `answers[${n}]`, answer, ANSWER))
+  return problems.length ? { problems } : { answers: raw.map(answer => String(answer).trim()), problems: [] }
+}
+
+const textProblems = (at: string, kind: CardKind | undefined, text: string | undefined): string[] => {
+  if (text === undefined) return [`${at}.text is missing or empty`]
+  if (kind !== 'claude' || (text.startsWith('/') && !text.includes('\n'))) return []
+  return [`${at}.text ${text.split('\n')[0]} is not a Claude Code input (one line starting with /): use kind type for a prompt, terminal for a shell`]
+}
+
+const fieldProblems = (at: string, raw: Record<string, unknown>, kind: CardKind | undefined): string[] => [
+  ...Object.keys(raw).filter(name => !(STEP_FIELDS as readonly string[]).includes(name)).map(name => `${at}.${name} is not a field (use ${STEP_FIELDS.join(', ')})`),
+  ...(kind === undefined ? [`${at}.kind must be one of ${CARD_KINDS.join(', ')}`] : []),
+  ...(kind === 'tell' && raw.opens !== undefined ? [`${at} is a tell step: it opens nothing`] : []),
+  ...oneLine(at, 'note', raw.note, SHORT_LINE),
+  ...oneLine(at, 'warning', raw.warning, SHORT_LINE),
+]
+
+type StepParts = { at: string; kind: CardKind; text: string; where: Where; opening: Opening | undefined; answers: string[] | undefined }
+
+const stepFrom = (raw: Record<string, unknown>, p: StepParts): Step => {
+  const note = trimmed(raw.note)
+  const warning = trimmed(raw.warning)
+  const lines = { text: p.text, ...(note ? { note } : {}), ...(warning ? { warning } : {}) }
+  const opens = p.opening ? { opens: p.opening } : {}
+  switch (p.kind) {
+    case 'tell':
+      if (p.where !== HERE) throw new Error(`${p.at} is a tell step in ${p.where}, which the place check refuses before this point`)
+      return { kind: p.kind, where: HERE, ...lines, ...(p.answers ? { answers: p.answers } : {}) }
+    case 'terminal':
+      return { kind: p.kind, where: terminalWhere(p.at, p.where), ...lines, ...opens }
+    default:
+      return { kind: p.kind, where: p.where, ...lines, ...opens }
+  }
+}
+
+const stepOf = (raw: unknown, i: number, opened: Opened): Read => {
+  const at = `steps[${i}]`
+  if (!isObject(raw)) return { ok: false, where: undefined, problems: [`${at} is not an object`] }
+  const kind = isKind(raw.kind) ? raw.kind : undefined
+  const text = kind === 'terminal' || kind === 'type' ? verbatim(raw.text) : trimmed(raw.text)
+  const place = whereOf(at, raw.where)
+  const opening = openingOf(at, raw.opens, opened.thisCall)
+  const answers = answersOf(at, kind, raw.answers)
+  const problems = [
+    ...fieldProblems(at, raw, kind),
+    ...textProblems(at, kind, text),
+    ...place.problems,
+    ...(kind !== undefined && place.where !== undefined ? placeProblems(at, kind, place.where, opening.opening, opened) : []),
+    ...opening.problems,
+    ...answers.problems,
+  ]
+  noteOpening(opened, opening.opening)
+  if (problems.length || kind === undefined || text === undefined || place.where === undefined) return { ok: false, where: place.where, problems }
+  return { ok: true, where: place.where, step: stepFrom(raw, { at, kind, text, where: place.where, opening: opening.opening, answers: answers.answers }) }
+}
+
+const orderProblems = (raw: readonly unknown[]): string[] => {
+  const kinds = raw.map(step => (isObject(step) && isKind(step.kind) ? step.kind : undefined))
+  const firstTell = kinds.indexOf('tell')
+  if (firstTell < 0) return []
+  return kinds.flatMap((kind, i) => (i > firstTell && kind !== undefined && kind !== 'tell' ? [`steps[${i}] comes after a tell step: tell steps come last, once everything is done`] : []))
+}
+
+export const toolSteps = (input: unknown, earlier: Places | 'drawn'): Steps => {
+  if (!isObject(input)) return { ok: false, problems: ['the input is not an object'] }
+  const raw = input.steps
+  if (!Array.isArray(raw) || !raw.length) return { ok: false, problems: ['steps must be a non-empty array'] }
+  const title = trimmed(input.title)
+  const label = trimmed(input.label)
+  const opened = openedFrom(earlier)
+  const read = raw.map((step, i) => stepOf(step, i, opened))
+  const steps = read.flatMap(r => (r.ok ? [r.step] : []))
+  const problems = [
+    ...oneLine('set', 'title', input.title, SHORT_LINE),
+    ...(input.label !== undefined && (label === undefined || !LABEL.test(label)) ? ['label must be 1 to 3 letters or digits, optionally ending in a dot, such as 2.'] : []),
+    ...read.flatMap(r => (r.ok ? [] : r.problems)),
+    ...orderProblems(raw),
+    ...(raw.length > 1 ? anyTerminalProblems(i => `steps[${i}]`, read.map(r => r.where), 'not a step in a sequence') : []),
+  ]
+  return problems.length ? { ok: false, problems } : { ok: true, set: { ...(title ? { title } : {}), ...(label ? { label } : {}), steps } }
+}
+
+export const stepsOpenings = (set: StepSet): Opening[] => set.steps.flatMap(step => (step.kind !== 'tell' && step.opens ? [step.opens] : []))
+
+export const stepNumber = (set: StepSet, i: number): string => `${set.label ?? ''}${i + 1}`
+
+export const answerText = (set: StepSet, i: number, answer: string): string =>
+  set.label ? `${stepNumber(set, i)}: ${answer}` : `${set.title ? `${set.title}, step` : 'Step'} ${i + 1}: ${answer}`
+
+export const stepsResult = (set: StepSet): string => {
+  const last = set.steps.length - 1
+  const tells = set.steps.flatMap((step, i) => (step.kind === 'tell' ? [stepNumber(set, i)] : []))
+  return [
+    `Shown to the user as numbered step cards, ${stepNumber(set, 0)} to ${stepNumber(set, last)}, each with its place.`,
+    tells.length ? ` Their answers to ${tells.join(', ')} come back in their next message, as "${answerText(set, set.steps.findIndex(step => step.kind === 'tell'), '<answer>')}".` : '',
+    ' Do not repeat the steps in your reply.',
+  ].join('')
+}
+
+export const stepCard = (step: Step): CardEntry => {
+  const lines: Line[] = [...(step.note ? [{ kind: 'why' as const, text: step.note }] : []), ...(step.warning ? [{ kind: 'warning' as const, text: step.warning }] : [])]
+  const base = { kind: step.kind, text: step.text, where: step.where, lines }
+  if (step.kind === 'tell') return { ...base, ...(step.answers ? { answers: step.answers } : {}) }
+  return { ...base, ...(step.opens ? { opens: step.opens } : {}) }
+}
+
+const drawTitle = ({ Box, Text }: ElementTable, style: Style, title: string, span: number): RenderElement => {
+  const color = headingColor(style.theme, 2)
+  switch (style.stepsTitle) {
+    case 'strip': {
+      const ink = inkOn(color)
+      return (
+        <Box key="title" width={span} backgroundColor={color} paddingX={1}>
+          <Text bold color={ink} inverse={ink === undefined} wrap="wrap">{title}</Text>
+        </Box>
+      )
+    }
+    case 'tint':
+      return (
+        <Box key="title" width={span} backgroundColor={softBand(color, style.background)} paddingX={1}>
+          <Text bold color={color} wrap="wrap">{title}</Text>
+        </Box>
+      )
+    case 'rule':
+      return (
+        <Text key="title" wrap="truncate">
+          <Text key="name" bold>{`${title} `}</Text>
+          <Text key="rule" color={style.theme.codeComment}>{'─'.repeat(Math.max(0, span - width(title) - 1))}</Text>
+        </Text>
+      )
+  }
+}
+
+export type StatusButton = (mark: string, key: string, face: RenderElement) => RenderElement
+
+export type StepTools = CardTools & { status: StatusButton; statuses: Readonly<Record<string, Verdict>> }
+
+export const nextStatus = (status: Verdict | undefined): Verdict | undefined => (status === undefined ? 'passed' : status === 'passed' ? 'failed' : undefined)
+
+export const cycled = (record: Readonly<Record<string, Verdict>>, key: string): Record<string, Verdict> => {
+  const next = nextStatus(record[key])
+  const others = Object.entries(record).filter(([k]) => k !== key)
+  return Object.fromEntries(next ? [...others, [key, next] as const] : others)
+}
+
+export const STATUS_GLYPH = { none: '○', passed: '✓', failed: '✗' } as const
+
+export const statusFace = ({ Text }: ElementTable, style: Style, status: Verdict | undefined): RenderElement => {
+  if (status === undefined) return <Text dimColor>{STATUS_GLYPH.none}</Text>
+  return <Text bold color={status === 'passed' ? style.theme.diffAdded : style.theme.diffRemoved}>{STATUS_GLYPH[status]}</Text>
+}
+
+const OPENED = ' +'
+
+type StepDrawing = { el: ElementTable; style: Style; set: StepSet; tools: StepTools; key: string; paint: Painted; cell: number }
+
+const numberColumn = (d: StepDrawing, e: CardEntry, i: number): RenderElement => {
+  const { Box, Text } = d.el
+  const mark = `${d.tools.scope}${d.key}.status${i}`
+  const status = d.tools.statuses[mark]
+  const opened = e.opens === undefined ? null : <Text key="opened" bold color={d.paint(e.opens.name)}>{OPENED}</Text>
+  return (
+    <Box key="number" width={d.cell} flexShrink={0} flexDirection="column" paddingTop={1}>
+      <Text key="n" bold wrap="truncate" color={accentOf(d.style)}>{stepNumber(d.set, i)}</Text>
+      <Box key="s" flexDirection="row">
+        {d.tools.status(mark, `${d.key}.status${i}`, statusFace(d.el, d.style, status))}
+        {opened}
+      </Box>
+    </Box>
+  )
+}
+
+export const drawSteps = (el: ElementTable, style: Style, set: StepSet, tools: StepTools, key: string, span: number): RenderElement => {
+  const { Box } = el
+  const cards = set.steps.map(stepCard)
+  const paint = paintPlaces(style, cards, tools.places)
+  const mark = width(OPENED)
+  const cell = Math.max(...set.steps.map((_, i) => width(stepNumber(set, i))), 1 + (cards.some(e => e.opens) ? mark : 0))
+  const d: StepDrawing = { el, style, set, tools, key, paint, cell }
+  const beside = cell + GAPS
+  const card = (e: CardEntry, i: number) => {
+    const badgeWidth = badgeWidthOf(style, e)
+    const runs = runnable(e) !== undefined
+    const room = textRoom(style, span - FRAME - beside, badgeWidth, buttonsWidth(style, [e.kind], runs))
+    const entry = drawEntry(el, style, e, tools, { key, i, foldId: `${tools.scope}${key}.${i}`, room, badgeWidth, runs, paint, reply: answer => answerText(set, i, answer) })
+    return (
+      <Box key={`c${i}`} flexDirection="row" columnGap={GAPS}>
+        {numberColumn(d, e, i)}
+        <Box width={span - beside} borderStyle="round" borderColor={style.theme.codeComment} paddingX={1} flexDirection="column">{entry}</Box>
+      </Box>
+    )
+  }
+  return (
+    <Box key={key} flexDirection="column" alignSelf="flex-start">
+      {set.title ? drawTitle(el, style, set.title, span) : null}
+      {cards.map(card)}
+    </Box>
+  )
+}
+
+const SHELL_2 = placeName('Shell #2')
+
+const SESSION_2 = placeName('Session #2')
+
+const SHELL_3 = placeName('Shell #3')
+
+export const STEPS_SAMPLE: StepSet = {
+  title: 'Test #2: runner temp files',
+  label: '2.',
+  steps: [
+    { kind: 'do', text: 'Open a new terminal tab', where: SHELL_2, opens: { name: SHELL_2, is: 'terminal' } },
+    { kind: 'terminal', text: 'claude --name "Session #2"', where: SHELL_2, opens: { name: SESSION_2, is: 'claude' } },
+    { kind: 'claude', text: '/prismantis runtest v1 card', where: SESSION_2 },
+    { kind: 'do', text: 'Press ▷ pane', where: SESSION_2, warning: 'Do 2.5 and 2.6 while it counts' },
+    { kind: 'do', text: 'Open a new terminal tab', where: SHELL_3, opens: { name: SHELL_3, is: 'terminal' } },
+    { kind: 'terminal', text: 'ls -laR /tmp/prismantis-runs/', where: SHELL_3 },
+    { kind: 'tell', text: 'Was there a run folder while it counted?', where: 'here', answers: ['folder present', 'no folder'] },
+  ],
+}

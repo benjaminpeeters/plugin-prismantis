@@ -9,6 +9,14 @@ import { TERMINALS } from './rtl'
 
 export const HANDOFF_LAYOUTS = ['column', 'stacked'] as const
 
+export const STEPS_TITLES = ['strip', 'tint', 'rule'] as const
+
+export type StepsTitle = (typeof STEPS_TITLES)[number]
+
+export const PLACE_STYLES = ['underline', 'chip', 'tint', 'text'] as const
+
+export type PlaceStyle = (typeof PLACE_STYLES)[number]
+
 export type HandoffCardLayout = { layout: 'column' } | { layout: 'stacked'; indent: number }
 
 export const TOKENS = [
@@ -86,10 +94,14 @@ export type Style = {
   handoffHighlight: boolean
   handoffBand: boolean
   handoffFold: number | null
+  steps: boolean
+  stepsTitle: StepsTitle
+  placeStyle: PlaceStyle
   drafts: boolean
   copyIcon: string
   runIcon: string
   explainIcon: string
+  listIcon: string
   replyIcon: string
   thinkingIcon: string
   toolIcon: string
@@ -127,7 +139,7 @@ export const RANDOM_THEMES: readonly string[] = PRESET_NAMES.filter(t => !/latte
 
 export const FORK_OPTIONS = [
   'diffWidth', 'diffFold', 'diffTint', 'diffWordTint', 'proseCap', 'toolWidth', 'diffToggle', 'stepMark', 'editErrors', 'editRow', 'createdStyle',
-  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
+  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'steps', 'stepsTitle', 'placeStyle', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'listIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
 ] as const
 
 export type ForkOption = (typeof FORK_OPTIONS)[number]
@@ -262,10 +274,14 @@ export const resolveStyle = (options: PluginOptions): Style => {
     handoffHighlight: flag(options, 'handoffHighlight'),
     handoffBand: flag(options, 'handoffBand'),
     handoffFold: foldLines(options, 'handoffFold'),
+    steps: flag(options, 'steps'),
+    stepsTitle: choice(options, 'stepsTitle', STEPS_TITLES),
+    placeStyle: choice(options, 'placeStyle', PLACE_STYLES),
     drafts: flag(options, 'drafts'),
     copyIcon: glyph(options, 'copyIcon'),
     runIcon: glyph(options, 'runIcon'),
     explainIcon: glyph(options, 'explainIcon'),
+    listIcon: glyph(options, 'listIcon'),
     replyIcon: glyph(options, 'replyIcon'),
     thinkingIcon: glyph(options, 'thinkingIcon'),
     toolIcon: glyph(options, 'toolIcon'),

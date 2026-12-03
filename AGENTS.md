@@ -43,7 +43,7 @@ Code:
 
 - No code comments. The why goes in the commit message or PR description.
 - Never copy code from other projects, including other mods. Read them to learn the API, then write our own.
-- Full customization is the product. When someone asks to hide, toggle or customize part of the drawing, the answer is yes unless there is a concrete reason to object (security, a mod-API limit, a real cost); treat such issues as accepted. Otherwise add no feature flags or config knobs. The exception is looks: a feature with more than one plausible look ships its top 3 or 4 styles behind one option (like `taskStyle`, `promptStyle`), the maintainer picks the default, every style is a step in `/prismantis setup`, and each style has a real screenshot in the README next to the option.
+- Full customization is the product. When someone asks to hide, toggle or customize part of the drawing, the answer is yes unless there is a concrete reason to object (security, a mod-API limit, a real cost); treat such issues as accepted. Otherwise add no feature flags or config knobs. The exception is looks: a feature with more than one plausible look ships its top 3 or 4 styles behind one option (like `taskStyle`, `promptStyle`), the maintainer picks the default, and every style is a step in `/prismantis setup`. This fork takes no README screenshots of styles for now, as it has too many options; they are added if the fork goes public.
 - Every user-visible feature ships with a sample in `/prismantis demo` (`showcaseText` in `hooks/help.ts`), and in the one-screen `/prismantis` help (`helpText`) when it fits. Extend the help tests in `tests/regressions.test.tsx` so dropping the sample fails.
 
 Dependencies and licenses:
@@ -72,6 +72,20 @@ Dependencies and licenses:
 - A test whose plugin calls `next(e)` needs an engine stand-in: `on('ui.render', ($, e) => <Text>engine</Text>)`, returning a tree, not `null`.
 - Loop visual tests over `['terminal', 'desktop'] as const`.
 
+## Choosing a look live
+
+Every live test or look choice handed to the user is a `/prismantis try <feature>` trial: look options and checks in its band, results sent with one click. Typed commands and "tell me" text are only for what a band cannot hold (opening a session, an open question). Load the `user-test` skill before writing one.
+
+A look is chosen in a real session, on the real case, never from a text mockup or a description in prose. Build the choice as a trial command:
+
+- `/prismantis try <feature> <variable><n> [<variable><n> ...]`, e.g. `/prismantis try cards placeStyle2 stepsTitle3`. Each open variable is named after the option it decides, letters only, and each of its options gets a number.
+- Option 1 of every variable is the baseline, so every command draws the same content with only the named variables changed. Variables combine in one command, so the final mix can be checked as a whole.
+- `/prismantis try <feature>` draws the baseline and opens the band; a wrong word prints every variable, its options and what each option changes.
+- The trial opens a band with one row of option buttons per variable, the current one marked; a click switches that variable and redraws the trial in place, so nobody retypes commands. Every trial uses the same band code.
+- Once a variable is picked, it leaves the trial: fixed at the pick, or a real option with the pick as default. Only open variables are listed, except in a trial kept as a review harness such as `/prismantis try cards`.
+- Every option draws the same real content: the actual case under test, not a sample made up for the trial.
+- The picks become the option defaults (more than one plausible look stays an option, as the Rules say). The feature's trial (its spec, draw function and content) is removed before the merge, unless it stays as a review harness like `/prismantis try cards`; the shared band in `hooks/trials.tsx` and `/prismantis try` stay as tooling for the next trial.
+
 ## Adding an option
 
 1. Add the field to `userConfig` in `plugin.json` with a `title`, a `description` and a `default`.
@@ -88,4 +102,5 @@ Dependencies and licenses:
 | `.claude/skills/demo` | printing the demo reply to eyeball every feature |
 | `.claude/skills/live-check` | seeing a change render in a real session |
 | `.claude/skills/drive-check` | pressing keys in a pane or button before merging, in a throwaway config |
+| `.claude/skills/user-test` | handing the user a live test or a look choice |
 | `.claude/skills/release` | cutting a version |

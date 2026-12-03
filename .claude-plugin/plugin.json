@@ -414,7 +414,7 @@
     "stepMark": {
       "type": "boolean",
       "title": "Mark each step",
-      "description": "Draw a dim thin rule across the window above each text Claude writes after a tool call in its turn, the final answer included, so every step (a short line and the tool rows after it) reads as its own block; every summary row Claude Code draws in place of text gets one too and draws dim, as its place in the turn is unknown; an AskUserQuestion row with toolStyle chat and askAlign left, which sits with the replies, gets one too (fork). A row's mark is set when it first draws, live while the turn runs, and never changes. Rows from before this session are read from the transcript, the last 500 turns, where a line that was a step in one turn and not in another is never marked.",
+      "description": "Draw a dim thin rule across the window above each text Claude writes after a tool call in its turn, the final answer included, so every step (a short line and the tool rows after it) reads as its own block; text right after a step that only handed off a card gets none, as it goes on with the reply the card sits in; every summary row Claude Code draws in place of text gets one too and draws dim, as its place in the turn is unknown; an AskUserQuestion row with toolStyle chat and askAlign left, which sits with the replies, gets one too (fork). A row's mark is set when it first draws, live while the turn runs, and never changes. Rows from before this session are read from the transcript, the last 500 turns, where a line that was a step in one turn and not in another is never marked.",
       "default": false
     },
     "editErrors": {
@@ -539,6 +539,26 @@
       "title": "Fold long hand-off commands",
       "description": "A command in a hand-off card that runs past this many screen lines, a long line counting the lines it wraps to, shows its first lines ending in … and a show full command button that opens it (fork). Copy, run and copy all always take the whole command. A whole number from 1 to 1000; empty never folds; an invalid value stops prismantis loading, with this option named.",
       "default": "4"
+    },
+    "steps": {
+      "type": "boolean",
+      "title": "Step cards",
+      "description": "Give Claude the steps tool: a set of things for you to do in order, such as a test to run by hand, draws as numbered step cards under its title, each naming where it happens (this session, a named terminal tab, a named session). A command step is the same card as a hand-off, with its copy, explain and run icons; a question's answers are buttons that put your reply in the prompt; the ○ under each step number marks it done or failed on a click. Off: no steps tool.",
+      "default": true
+    },
+    "stepsTitle": {
+      "type": "string",
+      "title": "Step set title",
+      "description": "How the title of a set of steps draws above its step cards. strip: a full-width band in the color of a ## heading, the title on it. tint: a softer band, the heading color tinted into the background, the title in that color. rule: the title followed by a thin rule. /prismantis setup steps draws each.",
+      "default": "strip",
+      "options": ["strip", "tint", "rule"]
+    },
+    "placeStyle": {
+      "type": "string",
+      "title": "Place names",
+      "description": "How hand-off and step cards draw the name of the place where something happens (this session, Shell #1, Session #2), each place in a color of its own. underline: the name in its color, underlined. chip: the name on its color, in readable ink. tint: the name in its color, on that color tinted into the background. text: the name in bold, in its color. /prismantis setup places draws each.",
+      "default": "underline",
+      "options": ["underline", "chip", "tint", "text"]
     },
     "handoffBand": {
       "type": "boolean",
@@ -696,6 +716,12 @@
       "title": "Explain icon",
       "description": "The glyph of the mark on each hand-off card entry that asks Claude, as a new prompt, to explain the command before you run it (fork). One terminal cell wide, e.g. a Nerd Font icon. Anything else (empty, several glyphs, a wide emoji) stops prismantis loading, with this option named.",
       "default": "?"
+    },
+    "listIcon": {
+      "type": "string",
+      "title": "Command list icon",
+      "description": "The glyph of the button under a reply's last text that shows the commands of the reply's hand-off cards, beside the line that jumps back to them (fork). One terminal cell wide, e.g. a Nerd Font icon. Anything else (empty, several glyphs, a wide emoji) stops prismantis loading, with this option named.",
+      "default": "≡"
     },
     "turnWord": {
       "type": "string",

@@ -2412,7 +2412,7 @@ test('/prismantis setup walks every step, saves each pick through config, and ca
     return { value: e.value }
   })
   const steps = setupSteps(PRESET_NAMES)
-  expect(steps.map(s => s.key)).toEqual(['theme', 'tableStyle', 'taskStyle', 'headingStyle', 'copyButtonStyle', 'promptStyle', 'clock', 'toolStyle', 'toolOutput', 'diffStyle', 'agentTint', 'sessionTint', 'talkMessageColor', 'pieStyle', 'handoffLayout'])
+  expect(steps.map(s => s.key)).toEqual(['theme', 'tableStyle', 'taskStyle', 'headingStyle', 'copyButtonStyle', 'promptStyle', 'clock', 'toolStyle', 'toolOutput', 'diffStyle', 'agentTint', 'sessionTint', 'talkMessageColor', 'pieStyle', 'handoffLayout', 'stepsTitle', 'placeStyle'])
   for (const step of steps.slice(1)) for (const value of step.options) expect(setupValueOf(resolveStyle({ ...DEFAULTS, [step.key]: value }), step.key as Exclude<typeof step.key, 'theme'>)).toBe(value)
   expect(steps[0]!.options).toEqual(PRESET_NAMES)
   expect(steps.find(s => s.key === 'copyButtonStyle')?.note).toContain('`hover` puts a dim ⧉ beside each block instead and shows its buttons only while the pointer is on that ⧉')
@@ -2432,7 +2432,9 @@ test('/prismantis setup walks every step, saves each pick through config, and ca
   expect((await setupRun($, 'setup sessions 3')).text).toBe(`Session rows set to none.\n\n${setupText(setupParts(PRESET_NAMES, 12))}`)
   expect((await setupRun($, 'setup messages plain')).text).toBe(`Message text set to plain.\n\n${setupText(setupParts(PRESET_NAMES, 13))}`)
   expect((await setupRun($, 'setup pies bars')).text).toBe(`Pie charts set to bars.\n\n${setupText(setupParts(PRESET_NAMES, 14))}`)
-  expect((await setupRun($, 'setup handoffs column')).text).toBe(`Hand-off cards set to column.\n\n${SETUP_DONE}`)
+  expect((await setupRun($, 'setup handoffs column')).text).toBe(`Hand-off cards set to column.\n\n${setupText(setupParts(PRESET_NAMES, 15))}`)
+  expect((await setupRun($, 'setup steps rule')).text).toBe(`Step titles set to rule.\n\n${setupText(setupParts(PRESET_NAMES, 16))}`)
+  expect((await setupRun($, 'setup places chip')).text).toBe(`Place names set to chip.\n\n${SETUP_DONE}`)
   expect(writes).toEqual([
     { key: 'prismantis.theme', value: 'nord' },
     { key: 'prismantis.tableStyle', value: 'grid' },
@@ -2449,11 +2451,13 @@ test('/prismantis setup walks every step, saves each pick through config, and ca
     { key: 'prismantis.talkMessageColor', value: 'plain' },
     { key: 'prismantis.pieStyle', value: 'bars' },
     { key: 'prismantis.handoffLayout', value: 'column' },
+    { key: 'prismantis.stepsTitle', value: 'rule' },
+    { key: 'prismantis.placeStyle', value: 'chip' },
   ])
   expect((await setupRun($, 'setup tasks')).text).toBe(setupText(setupParts(PRESET_NAMES, 2)))
   expect((await setupRun($, 'setup tables 9')).text?.startsWith('Unknown tables pick "9".')).toBe(true)
   expect((await setupRun($, 'setup colors')).text?.startsWith('Unknown setup step "colors".')).toBe(true)
-  expect(writes).toHaveLength(15)
+  expect(writes).toHaveLength(17)
   expect(setupText(setupParts(PRESET_NAMES, 7))).toContain('`tree-bold` or `classic`')
 })
 
@@ -2484,7 +2488,7 @@ test('/prismantis setup opens a pane in the terminal: arrows move through the st
   expect((await setupRun($, 'setup')).text).toBe(SETUP_PANE_OPENED)
   expect(panes).toEqual(['open prismantis-setup'])
   const pane = await setupPane($, 'terminal')
-  expect(await pane.find({ type: 'Text', text: /Setup 1\/15: Theme/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /Setup 1\/17: Theme/ })).toBeTruthy()
   expect(await pane.find({ type: 'Text', text: new RegExp(SETUP_PANE_KEYS.slice(0, 20)) })).toBeTruthy()
   expect((await pane.findAll({ type: 'Button' })).map(b => b.props.key)).toHaveLength(PRESET_NAMES.length + 1)
   expect(await pane.find({ type: 'Button', key: 'pick:theme:catppuccin-mocha' })).toMatchObject({ props: { autoFocus: true, variant: 'primary' } })
@@ -2494,17 +2498,21 @@ test('/prismantis setup opens a pane in the terminal: arrows move through the st
   expect(await pane.find({ type: 'Text', text: /^\d+\. nord/ })).toBeTruthy()
   expect(await pane.find({ type: 'Text', text: /^\d+\. catppuccin-mocha/ })).toBeUndefined()
   await pane.press({ key: 'pick:theme:nord' })
-  expect(await pane.find({ type: 'Text', text: /Setup 2\/15: Tables/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /Setup 2\/17: Tables/ })).toBeTruthy()
   for (const [step, value] of [['tables', 'grid'], ['tasks', 'progress'], ['headings', 'uppercase'], ['copy', 'hover'], ['prompts', 'bar'], ['clock', '24h'], ['tools', 'tree-bold'], ['output', 'quiet']] as const) await pane.press({ key: `pick:${step}:${value}` })
-  expect(await pane.find({ type: 'Text', text: /Setup 10\/15: Diffs/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /Setup 10\/17: Diffs/ })).toBeTruthy()
   await pane.press({ key: 'pick:diffs:bar' })
-  expect(await pane.find({ type: 'Text', text: /Setup 11\/15: Subagent rows/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /Setup 11\/17: Subagent rows/ })).toBeTruthy()
   for (const [step, value] of [['agents', 'icon'], ['sessions', 'none'], ['messages', 'plain']] as const) await pane.press({ key: `pick:${step}:${value}` })
-  expect(await pane.find({ type: 'Text', text: /Setup 14\/15: Pie charts/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /Setup 14\/17: Pie charts/ })).toBeTruthy()
   await pane.press({ key: 'pick:pies:bars' })
-  expect(await pane.find({ type: 'Text', text: /Setup 15\/15: Hand-off cards/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /Setup 15\/17: Hand-off cards/ })).toBeTruthy()
   await pane.press({ key: 'pick:handoffs:column' })
-  expect(writes.map(w => `${w.key}=${String(w.value)}`)).toEqual(['prismantis.theme=nord', 'prismantis.tableStyle=grid', 'prismantis.taskStyle=progress', 'prismantis.headingStyle=uppercase', 'prismantis.copyButtonStyle=hover', 'prismantis.promptStyle=bar', 'prismantis.clock=24h', 'prismantis.toolStyle=tree-bold', 'prismantis.toolOutput=quiet', 'prismantis.diffStyle=bar', 'prismantis.agentTint=icon', 'prismantis.sessionTint=none', 'prismantis.talkMessageColor=plain', 'prismantis.pieStyle=bars', 'prismantis.handoffLayout=column'])
+  expect(await pane.find({ type: 'Text', text: /Setup 16\/17: Step titles/ })).toBeTruthy()
+  await pane.press({ key: 'pick:steps:rule' })
+  expect(await pane.find({ type: 'Text', text: /Setup 17\/17: Place names/ })).toBeTruthy()
+  await pane.press({ key: 'pick:places:chip' })
+  expect(writes.map(w => `${w.key}=${String(w.value)}`)).toEqual(['prismantis.theme=nord', 'prismantis.tableStyle=grid', 'prismantis.taskStyle=progress', 'prismantis.headingStyle=uppercase', 'prismantis.copyButtonStyle=hover', 'prismantis.promptStyle=bar', 'prismantis.clock=24h', 'prismantis.toolStyle=tree-bold', 'prismantis.toolOutput=quiet', 'prismantis.diffStyle=bar', 'prismantis.agentTint=icon', 'prismantis.sessionTint=none', 'prismantis.talkMessageColor=plain', 'prismantis.pieStyle=bars', 'prismantis.handoffLayout=column', 'prismantis.stepsTitle=rule', 'prismantis.placeStyle=chip'])
   expect(panes).toEqual(['open prismantis-setup', 'close prismantis-setup'])
   await pane.unmount()
 })
@@ -2537,7 +2545,7 @@ test('/prismantis setup in the pane stays on the step and keeps the pane open wh
   await setupRun($, 'setup')
   const pane = await setupPane($, 'terminal')
   await pane.press({ key: 'pick:theme:nord' })
-  expect(await pane.find({ type: 'Text', text: /Setup 1\/15: Theme/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /Setup 1\/17: Theme/ })).toBeTruthy()
   expect(await pane.find({ type: 'Button', key: 'pick:theme:nord' })).toMatchObject({ props: { variant: 'primary' } })
   expect(panes).toEqual(['open prismantis-setup'])
   expect(toasts.at(-1)).toBe('Could not switch theme: managed')
@@ -2577,7 +2585,7 @@ test('/prismantis setup in the pane keeps to the rows it is given when the list 
 })
 
 test('/prismantis setup in the pane opens again on the last step when its save is refused', async ($, on) => {
-  on('config.set', (_, e) => (e.key === 'prismantis.handoffLayout' ? { deny: 'managed' } : { value: e.value }))
+  on('config.set', (_, e) => (e.key === 'prismantis.placeStyle' ? { deny: 'managed' } : { value: e.value }))
   on('ui.focus', () => ({}))
   const toasts: string[] = []
   on('ui.toast', (_, e) => {
@@ -2588,10 +2596,10 @@ test('/prismantis setup in the pane opens again on the last step when its save i
   paneStandIn(on, panes)
   await setupRun($, 'setup')
   const pane = await setupPane($, 'terminal')
-  for (const [step, value] of [['theme', 'nord'], ['tables', 'grid'], ['tasks', 'progress'], ['headings', 'uppercase'], ['copy', 'hover'], ['prompts', 'bar'], ['clock', '24h'], ['tools', 'tree-bold'], ['output', 'quiet'], ['diffs', 'bar'], ['agents', 'icon'], ['sessions', 'none'], ['messages', 'plain'], ['pies', 'bars'], ['handoffs', 'column']] as const) await pane.press({ key: `pick:${step}:${value}` })
+  for (const [step, value] of [['theme', 'nord'], ['tables', 'grid'], ['tasks', 'progress'], ['headings', 'uppercase'], ['copy', 'hover'], ['prompts', 'bar'], ['clock', '24h'], ['tools', 'tree-bold'], ['output', 'quiet'], ['diffs', 'bar'], ['agents', 'icon'], ['sessions', 'none'], ['messages', 'plain'], ['pies', 'bars'], ['handoffs', 'column'], ['steps', 'rule'], ['places', 'chip']] as const) await pane.press({ key: `pick:${step}:${value}` })
   expect(panes).toEqual(['open prismantis-setup', 'close prismantis-setup', 'open prismantis-setup'])
-  expect(await pane.find({ type: 'Text', text: /Setup 15\/15: Hand-off cards/ })).toBeTruthy()
-  expect(toasts.at(-1)).toBe('Could not save handoffLayout: managed')
+  expect(await pane.find({ type: 'Text', text: /Setup 17\/17: Place names/ })).toBeTruthy()
+  expect(toasts.at(-1)).toBe('Could not save placeStyle: managed')
   await pane.unmount()
 })
 
@@ -2607,7 +2615,7 @@ test('/prismantis setup in the pane shows the next step and its toast before the
   await setupRun($, 'setup')
   const pane = await setupPane($, 'terminal')
   await pane.press({ key: 'pick:theme:dracula' })
-  expect(await pane.find({ type: 'Text', text: /Setup 2\/15: Tables/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /Setup 2\/17: Tables/ })).toBeTruthy()
   expect(await pane.find({ type: 'Button', key: 'pick:tables:box' })).toMatchObject({ props: { variant: 'primary' } })
   expect(toasts).toEqual(['Theme set to dracula.'])
   await pane.unmount()

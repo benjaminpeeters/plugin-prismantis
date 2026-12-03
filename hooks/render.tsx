@@ -955,7 +955,7 @@ const LEVEL_TOKENS = ['heading1', 'heading2', 'heading3', 'heading4', 'heading5'
 
 // A heading<N> color set for the level wins; unset, H1 and H2 take heading and H3+ accent.
 const levelColor = (t: Theme, level: number): string | undefined => t[LEVEL_TOKENS[level - 1]!]
-const headingColor = (t: Theme, level: number): string | undefined =>
+export const headingColor = (t: Theme, level: number): string | undefined =>
   levelColor(t, level) ?? (level <= 2 ? t.heading : t.accent ?? t.heading)
 
 const mirroredBanner = (el: ElementTable, style: Style, level: number, inline: Inline[], key: string) => {
@@ -1222,6 +1222,8 @@ const holdsOnlyEmptyCode = (block: Block): boolean =>
 
 export const MARK = 2
 
+export const proseMeasure = (style: Style, columns: number): number => (style.proseWidth === null ? columns : Math.min(columns, style.proseWidth))
+
 export const markerRoom = (style: Style): number => (style.copyButtons && style.copyButtonStyle !== 'inline' ? MARK : 0)
 
 const codeLabel = (block: Extract<Block, { kind: 'code' }>): string => `── ${block.lang || 'code'}`
@@ -1305,7 +1307,7 @@ export const renderBlocks = (el: ElementTable, style: Style, blocks: Block[], co
   }
   const room = (b: number) => (hover && buttons[b]!.first ? columns - MARK : columns)
   const beside = (b: number) => (!buttons[b]!.first ? columns : hover ? columns - MARK : columns - reserved([buttons[b]!.first]) - 2)
-  const measure = style.proseWidth === null ? columns : Math.min(columns, style.proseWidth)
+  const measure = proseMeasure(style, columns)
   const narrow = (block: Block, element: RenderElement, key: string): RenderElement => capped(el, style, block, element, key, measure, columns)
   const rendered = shown.map((block, b) => {
     const key = `b${b}`
@@ -1848,6 +1850,12 @@ const groundOf = (text: string, background?: string): string =>
   background && HEX.test(background) ? background : readsOnBlack(text) ? '#000000' : '#ffffff'
 
 const TEXT_CONTRAST = 4.5
+
+export const inkOn = (color: string | undefined): string | undefined => (color && HEX.test(color) ? (readsOnBlack(color) ? '#000000' : '#ffffff') : undefined)
+
+const SOFT_SHARE = 0.25
+
+export const softBand = (color: string | undefined, background?: string): string | undefined => (color && HEX.test(color) ? tint(groundOf(color, background), color, SOFT_SHARE) : undefined)
 
 export const fullHue = (hex: string): string => {
   const [r, g, b] = channels(hex).map(v => v / 255) as [number, number, number]

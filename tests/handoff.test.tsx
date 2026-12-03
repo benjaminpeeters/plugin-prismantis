@@ -1,6 +1,9 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
-import { explainPrompt, foldedCommand, HANDOFF_FORMAT, HANDOFF_TOOL, SHORT_FIELD, handoffLast, parseHandoff, toolHandoff } from '../hooks/handoff'
+import { foldedCommand } from '../hooks/cards'
+import { explainPrompt, HANDOFF_FORMAT, HANDOFF_TOOL, handoffLast, handoffToolSpec, parseHandoff, toolHandoff } from '../hooks/handoff'
+import { SHORT_LINE } from '../hooks/places'
+import type { Places } from '../hooks/places'
 import { parse } from '../hooks/markdown'
 import { resolveStyle } from '../hooks/theme'
 import { DEFAULTS } from './manifest-defaults'
@@ -27,8 +30,8 @@ test('a handoff block parses single-line and multi-line entries with their notes
   expect(handoff).toEqual({
     ok: true,
     entries: [
-      { key: 'CLAUDE', command: '/add-dir ~/repo/foo', notes: ['makes foo writable for this session', 'expect: "Added ~/repo/foo"', 'if it fails, the path is wrong'] },
-      { key: 'CMD', command: 'cd ~/x\n# a shell comment stays in the command\nmake install', notes: ['builds and installs x'] },
+      { source: 'block', key: 'CLAUDE', command: '/add-dir ~/repo/foo', notes: ['makes foo writable for this session', 'expect: "Added ~/repo/foo"', 'if it fails, the path is wrong'] },
+      { source: 'block', key: 'CMD', command: 'cd ~/x\n# a shell comment stays in the command\nmake install', notes: ['builds and installs x'] },
     ],
   })
 })
@@ -196,91 +199,158 @@ test('handoff off leaves hand-off blocks as code where they were written', { opt
   await ui.unmount()
 })
 
-const RELOAD = { command: '/reload-plugins', kind: 'claude', session: 'here', purpose: 'loads the edited note', expect: 'display-hint reloads', failure: 'the plugin has an error; check /plugin' }
+const RELOAD = { command: '/reload-plugins', kind: 'claude', where: 'here', purpose: 'loads the edited note', expect: 'display-hint reloads', failure: 'the plugin has an error; check /plugin' }
 
-const INSTALL = { command: 'sudo apt install gum', kind: 'terminal', purpose: 'installs gum' }
+const INSTALL = { command: 'sudo apt install gum', kind: 'terminal', where: 'Install shell', opens: { name: 'Install shell', is: 'terminal' }, purpose: 'installs gum' }
 
-test('the handoff tool takes Claude Code inputs with their purpose, and expect, failure and details when given', () => {
-  expect(toolHandoff({ entries: [RELOAD, { command: '/login', kind: 'claude', session: 'other', purpose: 'signs you in', details: 'A browser opens.\nSign in there.' }] })).toEqual({
+const NONE: Places = new Map()
+
+const EARLIER: Places = new Map([['Test B session', 'claude'], ['Test B shell', 'terminal']])
+
+const read = (input: unknown, earlier: Places = NONE) => toolHandoff(input, earlier)
+
+const problemsOf = (input: unknown, earlier: Places = NONE): string => {
+  const found = read(input, earlier)
+  return found.ok ? '' : found.problems.join('\n')
+}
+
+const OPENS = { name: 'Install shell', is: 'terminal' }
+
+const STEPS_SENTENCE = 'call the steps tool instead'
+
+for (const steps of [true, false]) {
+  test(`with steps ${steps ? 'on' : 'off'}, the handoff tool ${steps ? 'points' : 'does not point'} at the steps tool, which is ${steps ? '' : 'not '}registered`, { options: { steps } }, async ($, on) => {
+    const registered: { name: string; description: string }[] = []
+    on('tool.register', (_$, e) => {
+      registered.push({ name: e.name, description: e.description })
+      return { value: { tool: `mcp__prismantis__${e.name}` } }
+    })
+    mock.env(on, {})
+    on('session.messages', () => ({ value: [] }))
+    on('session.start', () => ({ cwd: '/tmp' }))
+    await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+    expect(registered.map(r => r.name)).toEqual(steps ? ['handoff', 'steps'] : ['handoff'])
+    expect(registered[0]!.description.includes(STEPS_SENTENCE)).toBe(steps)
+    expect(handoffToolSpec({ steps }).description.includes(STEPS_SENTENCE)).toBe(steps)
+  })
+}
+
+test('the handoff tool takes Claude Code inputs with their purpose, where, and expect, failure, warning and details when given', () => {
+  expect(read({ entries: [RELOAD, { command: '/login', kind: 'claude', where: 'Test B session', purpose: 'signs you in', warning: 'it opens a browser', details: 'A browser opens.\nSign in there.' }] }, EARLIER)).toEqual({
     ok: true,
     entries: [
-      { key: 'CLAUDE', command: '/reload-plugins', notes: [], fields: { why: 'loads the edited note', expect: 'display-hint reloads', failure: 'the plugin has an error; check /plugin' }, session: 'here' },
-      { key: 'CLAUDE', command: '/login', notes: [], fields: { why: 'signs you in', details: 'A browser opens.\nSign in there.' }, session: 'other' },
+      { source: 'tool', key: 'CLAUDE', command: '/reload-plugins', fields: { why: 'loads the edited note', expect: 'display-hint reloads', failure: 'the plugin has an error; check /plugin' }, where: 'here' },
+      { source: 'tool', key: 'CLAUDE', command: '/login', fields: { why: 'signs you in', warning: 'it opens a browser', details: 'A browser opens.\nSign in there.' }, where: 'Test B session' },
     ],
   })
 })
 
-test('the handoff tool takes terminal commands, several lines included, with no session, in the written order', () => {
-  const heredoc = "cat > ~/.config/gum.toml <<'END'\ntheme = dark\nEND"
-  expect(toolHandoff({ entries: [INSTALL, RELOAD, { command: heredoc, kind: 'terminal', purpose: 'writes the gum config', expect: 'no output' }] })).toEqual({
+test('every entry says where it happens: a vague place, or one nothing opened, is refused', () => {
+  for (const where of ['other', 'another session', 'a new session', 'the other tab']) expect(problemsOf({ entries: [{ ...RELOAD, where }] })).toMatch(/does not say which place: give its name/)
+  expect(problemsOf({ entries: [{ ...RELOAD, where: 'Test A session' }] })).toMatch(/entries\[0\]\.where "Test A session" is a place nothing opened/)
+  expect(read({ entries: [{ ...RELOAD, where: 'Test B session' }] }, EARLIER).ok).toBe(true)
+  const { where: _, ...nowhere } = RELOAD
+  expect(problemsOf({ entries: [nowhere] })).toMatch(/entries\[0\]\.where is missing: every card says where it happens/)
+})
+
+test('a terminal command runs in a terminal: one it opens itself, or one opened before; never here', () => {
+  expect(read({ entries: [INSTALL] }).ok).toBe(true)
+  expect(read({ entries: [{ ...INSTALL, opens: undefined, where: 'Test B shell' }] }, EARLIER).ok).toBe(true)
+  expect(problemsOf({ entries: [{ ...INSTALL, opens: undefined, where: 'here' }] })).toMatch(/entries\[0\] is a terminal command in this session: a terminal command runs in a terminal/)
+  expect(problemsOf({ entries: [{ ...INSTALL, opens: undefined, where: 'Test B session' }] }, EARLIER)).toMatch(/is a terminal command in Test B session, a Claude session/)
+  expect(problemsOf({ entries: [{ ...RELOAD, where: 'Test B shell' }] }, EARLIER)).toMatch(/is a Claude Code input in Test B shell, a terminal/)
+})
+
+test('a lone terminal command may run in any terminal, with no name; a second one in the same call, or one that opens a place, is refused', () => {
+  const any = { command: 'sudo apt install gum', kind: 'terminal', where: 'any terminal', purpose: 'installs gum' }
+  expect(read({ entries: [any, RELOAD] })).toEqual({
     ok: true,
     entries: [
-      { key: 'CMD', command: 'sudo apt install gum', notes: [], fields: { why: 'installs gum' } },
-      { key: 'CLAUDE', command: '/reload-plugins', notes: [], fields: { why: 'loads the edited note', expect: 'display-hint reloads', failure: 'the plugin has an error; check /plugin' }, session: 'here' },
-      { key: 'CMD', command: heredoc, notes: [], fields: { why: 'writes the gum config', expect: 'no output' } },
+      { source: 'tool', key: 'CMD', command: 'sudo apt install gum', fields: { why: 'installs gum' }, where: 'any terminal' },
+      { source: 'tool', key: 'CLAUDE', command: '/reload-plugins', fields: { why: 'loads the edited note', expect: 'display-hint reloads', failure: 'the plugin has an error; check /plugin' }, where: 'here' },
+    ],
+  })
+  expect(problemsOf({ entries: [any, { ...any, command: 'gum --version' }] })).toBe('entries[1].where "any terminal" is only for a lone terminal command, not a second command in the same unnamed tab: name the terminal (opens on the card that brings it up) and use that name')
+  expect(problemsOf({ entries: [{ ...any, opens: { name: 'Gum session', is: 'claude' } }] })).toMatch(/entries\[0\] runs in "any terminal" but opens a place/)
+  expect(problemsOf({ entries: [{ ...RELOAD, where: 'any terminal' }] })).toMatch(/entries\[0\]\.where "any terminal" is only for a terminal command/)
+  expect(problemsOf({ entries: [{ ...INSTALL, opens: { name: 'any terminal', is: 'terminal' }, where: 'any terminal' }] })).toMatch(/opens\.name "any terminal" does not tell places apart/)
+})
+
+test('a place an entry opens can be used by the entries after it in the same call', () => {
+  const later = { command: 'gum --version', kind: 'terminal', where: 'Install shell', purpose: 'checks it' }
+  expect(read({ entries: [INSTALL, later] }).ok).toBe(true)
+  expect(problemsOf({ entries: [later, INSTALL] })).toMatch(/entries\[0\]\.where "Install shell" is a place nothing opened/)
+})
+
+test('the handoff tool takes terminal commands, several lines included, in the written order', () => {
+  const heredoc = "cat > ~/.config/gum.toml <<'END'\ntheme = dark\nEND"
+  expect(read({ entries: [INSTALL, RELOAD, { command: heredoc, kind: 'terminal', where: 'Install shell', purpose: 'writes the gum config', expect: 'no output' }] })).toEqual({
+    ok: true,
+    entries: [
+      { source: 'tool', key: 'CMD', command: 'sudo apt install gum', fields: { why: 'installs gum' }, where: 'Install shell', opens: OPENS },
+      { source: 'tool', key: 'CLAUDE', command: '/reload-plugins', fields: { why: 'loads the edited note', expect: 'display-hint reloads', failure: 'the plugin has an error; check /plugin' }, where: 'here' },
+      { source: 'tool', key: 'CMD', command: heredoc, fields: { why: 'writes the gum config', expect: 'no output' }, where: 'Install shell' },
     ],
   })
 })
 
 test('the handoff tool names every problem of its input, never drops an entry silently', () => {
-  expect(toolHandoff({})).toEqual({ ok: false, problems: ['entries must be a non-empty array'] })
-  expect(toolHandoff({ entries: [] })).toEqual({ ok: false, problems: ['entries must be a non-empty array'] })
-  expect(toolHandoff({ entries: [{ ...RELOAD, command: 'sudo apt install gum' }, { command: '/login', why: 'x', expect: 3 }, 'x', { ...RELOAD, session: 'there' }] })).toEqual({
+  expect(read({})).toEqual({ ok: false, problems: ['entries must be a non-empty array'] })
+  expect(read({ entries: [] })).toEqual({ ok: false, problems: ['entries must be a non-empty array'] })
+  expect(read({ entries: [{ ...RELOAD, command: 'sudo apt install gum' }, { command: '/login', why: 'x', expect: 3, where: 'here' }, 'x', { ...RELOAD, where: 'other' }] })).toEqual({
     ok: false,
     problems: [
       'entries[0].command sudo apt install gum is not a Claude Code input: it must start with / (a shell command takes kind terminal)',
-      'entries[1].why is not a field (use command, kind, session, purpose, expect, failure, details)',
+      'entries[1].why is not a field (use command, kind, where, opens, purpose, expect, failure, warning, details)',
       'entries[1].kind is missing or empty',
       'entries[1].purpose is missing or empty',
       'entries[1].expect is not text',
       'entries[2] is not an object',
-      'entries[3].session there is not one of here, other',
+      'entries[3].where "other" does not say which place: give its name, such as "Session #2", or "here" for this session',
     ],
   })
-  expect(toolHandoff({ entries: [{ ...RELOAD, command: '/a\n/b' }] })).toEqual({ ok: false, problems: ['entries[0].command is more than one line: a Claude Code input is one line'] })
+  expect(read({ entries: [{ ...RELOAD, command: '/a\n/b' }] })).toEqual({ ok: false, problems: ['entries[0].command is more than one line: a Claude Code input is one line'] })
 })
 
-test('kind decides which command and session an entry takes', () => {
-  const { session: _, ...noSession } = RELOAD
-  expect(toolHandoff({ entries: [noSession, { ...INSTALL, session: 'here' }, { ...INSTALL, command: '/reload-plugins' }, { ...INSTALL, kind: 'shell', session: 'there' }] })).toEqual({
+test('kind decides which command an entry takes', () => {
+  expect(read({ entries: [{ ...INSTALL, command: '/reload-plugins' }, { ...INSTALL, opens: undefined, kind: 'shell' }] }, EARLIER)).toEqual({
     ok: false,
     problems: [
-      'entries[0].session is missing or empty: kind claude needs here or other',
-      'entries[1].session is only for kind claude: leave it out of a terminal command',
-      'entries[2].command /reload-plugins is a Claude Code input: give it kind claude',
-      'entries[3].kind shell is not one of claude, terminal',
-      'entries[3].session there is not one of here, other',
+      'entries[0].command /reload-plugins is a Claude Code input: give it kind claude',
+      'entries[1].kind shell is not one of claude, terminal',
     ],
   })
 })
 
 test('a terminal command keeps its indentation and inner lines, only blank lines around it go; a Claude Code input is trimmed', () => {
-  const read = toolHandoff({ entries: [{ ...INSTALL, command: '\n  cd ~/repo\n\n  make install  \n\n' }, { ...RELOAD, command: ' /reload-plugins ' }] })
-  expect(read.ok && read.entries.map(e => e.command)).toEqual(['  cd ~/repo\n\n  make install  ', '/reload-plugins'])
-  expect(toolHandoff({ entries: [{ ...INSTALL, command: ' /reload-plugins\n' }] })).toEqual({
+  const found = read({ entries: [{ ...INSTALL, command: '\n  cd ~/repo\n\n  make install  \n\n' }, { ...RELOAD, command: ' /reload-plugins ' }] })
+  expect(found.ok && found.entries.map(e => e.command)).toEqual(['  cd ~/repo\n\n  make install  ', '/reload-plugins'])
+  expect(read({ entries: [{ ...INSTALL, command: ' /reload-plugins\n' }] })).toEqual({
     ok: false,
     problems: ['entries[0].command /reload-plugins is a Claude Code input: give it kind claude'],
   })
 })
 
-test(`purpose, expect and failure are refused past ${SHORT_FIELD} characters or one line, pointing at details`, () => {
-  const long = 'x'.repeat(SHORT_FIELD + 1)
-  expect(toolHandoff({ entries: [{ ...RELOAD, purpose: 'x'.repeat(SHORT_FIELD) }] }).ok).toBe(true)
-  expect(toolHandoff({ entries: [{ ...RELOAD, purpose: long, failure: 'two\nlines' }] })).toEqual({
+test(`purpose, expect, failure and warning are refused past ${SHORT_LINE} characters or one line, pointing at details`, () => {
+  const long = 'x'.repeat(SHORT_LINE + 1)
+  expect(read({ entries: [{ ...RELOAD, purpose: 'x'.repeat(SHORT_LINE) }] }).ok).toBe(true)
+  expect(read({ entries: [{ ...RELOAD, purpose: long, failure: 'two\nlines', warning: long }] })).toEqual({
     ok: false,
     problems: [
-      `entries[0].purpose has ${SHORT_FIELD + 1} characters, over ${SHORT_FIELD}: shorten it, put the rest in details`,
+      `entries[0].purpose has ${SHORT_LINE + 1} characters, over ${SHORT_LINE}: shorten it, put the rest in details`,
       'entries[0].failure is more than one line: keep it to one, put the rest in details',
+      `entries[0].warning has ${SHORT_LINE + 1} characters, over ${SHORT_LINE}: shorten it, put the rest in details`,
     ],
   })
-  expect(toolHandoff({ entries: [{ ...RELOAD, details: 'y'.repeat(500) }] }).ok).toBe(true)
+  expect(read({ entries: [{ ...RELOAD, details: 'y'.repeat(500) }] }).ok).toBe(true)
 })
 
-test('a handoff tool call is answered by prismantis; a bad one is refused with what to fix', async $ => {
-  const done = await $.tool.call({ tool: HANDOFF_TOOL, entries: [RELOAD] } as never)
+test('a handoff tool call is answered by prismantis, checking places against earlier calls; a bad one is refused with what to fix', async ($, on) => {
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 'h-0', tool: HANDOFF_TOOL, input: { entries: [INSTALL] } }] }] }) as never)
+  const done = await $.tool.call({ tool: HANDOFF_TOOL, tool_use_id: 'h-1', entries: [RELOAD, { ...INSTALL, opens: undefined }] } as never)
   expect(done.deny).toBeUndefined()
   expect(String(done.result)).toMatch(/Do not repeat the command/)
-  const refused = await $.tool.call({ tool: HANDOFF_TOOL, entries: [{ ...RELOAD, command: 'ls' }] } as never)
+  const refused = await $.tool.call({ tool: HANDOFF_TOOL, tool_use_id: 'h-2', entries: [{ ...RELOAD, command: 'ls' }] } as never)
   expect(refused.deny).toMatch(/^handoff: entries\[0\]\.command ls is not a Claude Code input/)
   expect(refused.deny).toMatch(/call it again with the problems fixed/)
 })
@@ -373,10 +443,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
-  test(`${surface}: an entry for another session has no ▷ and says where it runs; copy and ? stay`, async $ => {
-    const ui = await $.ui.mount(row({ entries: [{ ...RELOAD, session: 'other' }] }) as never)
+  test(`${surface}: every entry names its place in the badge line; one for another session has no ▷; copy and ? stay`, async $ => {
+    const ui = await $.ui.mount(row({ entries: [{ ...RELOAD, where: 'Test B session' }] }) as never)
     expect(await labelled(ui, 'run /reload-plugins')).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: /^ {2}in another session$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^ {2}in $/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^Test B session$/ })).toBeTruthy()
     expect(await labelled(ui, 'explain /reload-plugins')).toBeTruthy()
     expect(await labelled(ui, 'copy')).toBeTruthy()
     await ui.unmount()
@@ -398,7 +469,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
 const toolRow = (input: unknown) => handoffRow(input, { id: 'c-1' })
 
-const TWO = { entries: [RELOAD, { command: '/login', kind: 'claude', session: 'other', purpose: 'signs you in again' }] }
+const TWO = { entries: [RELOAD, { command: '/login', kind: 'claude', where: 'Test B session', purpose: 'signs you in again' }] }
 
 test('the default card stacks each command under its badge, indented 6, after a dim ❯, highlighted, on one band color', async $ => {
   const ui = await $.ui.mount(toolRow(TWO) as never)
@@ -455,7 +526,7 @@ test('handoffLayout column puts the badge in its own column beside each command,
   const ui = await $.ui.mount(toolRow(TWO) as never)
   const boxes = await ui.findAll({ type: 'Box' })
   expect(boxes.filter(box => box.props.paddingLeft === 6)).toHaveLength(0)
-  expect(boxes.filter(box => box.props.width === 'Claude Command  in another session'.length)).toHaveLength(2)
+  expect(boxes.filter(box => box.props.width === 'Claude Command  in Test B session'.length)).toHaveLength(2)
   await ui.unmount()
 })
 

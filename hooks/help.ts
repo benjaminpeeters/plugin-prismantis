@@ -30,7 +30,7 @@ Code-shaped prose stays as written: f(*args, **kwargs), a link with parentheses 
 | \`/prismantis\` | This screen |
 | \`/prismantis theme <name>\` | Switch theme on the spot (\`/prismantis <name>\` works too), \`random\` for a new dark one now and each time the mod loads |
 | \`/prismantis copy\` | Copy the last reply, or \`copy code\` for its last code block |
-| \`/prismantis setup\` | Pick a theme and how tables, tasks, headings, copy buttons, prompts, times, tool rows, tool output, diffs, subagent and session rows, message text and pie charts look, from drawn samples |
+| \`/prismantis setup\` | Pick a theme and how tables, tasks, headings, copy buttons, prompts, times, tool rows, tool output, diffs, subagent and session rows, message text, pie charts, step titles and place names look, from drawn samples |
 | \`/config\` | Edit any option |
 
 > [!NOTE]
@@ -103,7 +103,9 @@ On every compaction of the main session (\`/compact\` with or without instructio
 
 ### Hand-off cards
 
-What Claude hands you to run draws as a card: Claude calls the \`handoff\` tool for a Claude Code input or a terminal command, and a \`handoff\` block (\`CLAUDE:\` for the Claude Code prompt, \`CMD:\` for a terminal) draws the same way. Each command sits under its badge after a dim ❯ or $, highlighted; a tool's card adds why, expect and error lines, while a block's notes draw as written, \`# expect:\` labelled. Longer details fold under show details, and a command past \`handoffFold\` screen lines folds under show full command. Each entry has a copy icon and ? (asks Claude to explain it), and a slash command for this session also gets a ▷ that runs it, a ✓ or ✗ to its left saying whether it ran; a card of several commands has ⧉ all. Entries keep the order written; a reply's blocks gather into one card at its end, a tool's card draws where Claude called it, and a block with a problem stays code, under red lines saying what's wrong. Turn it off with \`handoff\` in \`/config\`; \`handoffLayout\`, \`handoffIndent\`, \`handoffPrompt\`, \`handoffHighlight\` and \`handoffBand\` change the look.
+What Claude hands you to run draws as a card: Claude calls the \`handoff\` tool for a Claude Code input or a terminal command, and a \`handoff\` block (\`CLAUDE:\` for the Claude Code prompt, \`CMD:\` for a terminal) draws the same way. Each command sits under its badge after a dim ❯ or $, highlighted; a tool's card adds why, expect, error and warn lines, while a block's notes draw as written, \`# expect:\` labelled. Longer details fold under show details, and a command past \`handoffFold\` screen lines folds under show full command. Each entry has a copy icon and ? (asks Claude to explain it), and a slash command for this session also gets a ▷ that runs it, a ✓ or ✗ to its left saying whether it ran; a card of several commands has ⧉ all. Entries keep the order written; a reply's blocks gather into one card at its end, a tool's card draws where Claude called it, in the reply text's column and as wide as that text, and a block with a problem stays code, under red lines saying what's wrong. When Claude writes on after a tool's card, the reply's last text ends with a dim \`[↑ 2 commands are waiting for you]\` that jumps back to the first card on a click (fullscreen), and a ≡ (\`listIcon\`) beside it that opens the list of their commands: a slash command for this session keeps its ▷, and a click on a command jumps to its own card. Turn it off with \`handoff\` in \`/config\`; \`handoffLayout\`, \`handoffIndent\`, \`handoffPrompt\`, \`handoffHighlight\` and \`handoffBand\` change the look.
+
+Every card says where it happens, in its badge line: this session, or a place by the name a card gave it when it opened it (Shell #1, Session #2), each place in a color of its own; \`placeStyle\` underlines the name, puts it on a chip or a tinted chip, or draws it in bold, and \`/prismantis setup places\` draws each. When you have more than one thing to do yourself, or anything in another place, such as a test to run by hand, Claude calls the \`steps\` tool: numbered step cards under the set's title (2.1, 2.2), each a Claude Code input, a terminal command, text to type, an action, a check or a question back to Claude. Each step has a ○ under its number: a click marks it ✓ done, again ✗ failed, again not done; a + beside it, in the place's color, marks a step that opens a new place. A command step is the same card as a hand-off. The tools refuse a place nothing opened, a vague name such as another session, and a terminal command in this session. A question's answers put \`2.7: folder present\` in your prompt on a click. \`stepsTitle\` draws the title as a strip in the color of a ## heading, a softer tinted strip, or a rule; \`/prismantis setup steps\` draws each.
 
 \`\`\`handoff
 CMD: sudo apt install gum
@@ -303,7 +305,7 @@ export const helpText = (themes: readonly string[]): string => `
 |---------|------|
 | \`/prismantis theme <name>\` | Switch theme on the spot (\`/prismantis <name>\` works too), \`random\` for a new dark one now and each time the mod loads |
 | \`/prismantis copy\` | Copy the last reply, or \`copy code\` for its last code block |
-| \`/prismantis setup\` | Pick a theme and how tables, tasks, headings, copy buttons, prompts, times, tool rows, tool output, diffs, subagent and session rows, message text and pie charts look, from drawn samples |
+| \`/prismantis setup\` | Pick a theme and how tables, tasks, headings, copy buttons, prompts, times, tool rows, tool output, diffs, subagent and session rows, message text, pie charts, step titles and place names look, from drawn samples |
 | \`/prismantis demo\` | Full showcase, every element and diagram, plus a section in your language (Korean so far, or \`demo ko\`) |
 | \`/prismantis demo-rtl\` | Hebrew right-to-left showcase |
 | \`/prismantis diffs\` | Ten diff card looks one under the other, each with the options that give it |
@@ -416,7 +418,7 @@ flowchart LR
 
 export const languageShowcase = (lang: string): string => (/^ko/i.test(lang) ? KOREAN_SHOWCASE : '')
 
-export type SetupStep = { name: string; key: 'theme' | 'tableStyle' | 'taskStyle' | 'headingStyle' | 'copyButtonStyle' | 'promptStyle' | 'clock' | 'toolStyle' | 'toolOutput' | 'diffStyle' | 'agentTint' | 'sessionTint' | 'talkMessageColor' | 'pieStyle' | 'handoffLayout'; title: string; note: string; options: readonly string[]; sample: string }
+export type SetupStep = { name: string; key: 'theme' | 'tableStyle' | 'taskStyle' | 'headingStyle' | 'copyButtonStyle' | 'promptStyle' | 'clock' | 'toolStyle' | 'toolOutput' | 'diffStyle' | 'agentTint' | 'sessionTint' | 'talkMessageColor' | 'pieStyle' | 'handoffLayout' | 'stepsTitle' | 'placeStyle'; title: string; note: string; options: readonly string[]; sample: string }
 
 export const setupValueOf = (style: Style, key: Exclude<SetupStep['key'], 'theme'>): string => (key === 'handoffLayout' ? style.handoffCard.layout : String(style[key]))
 
@@ -436,6 +438,8 @@ export const setupSteps = (themes: readonly string[]): SetupStep[] => [
   { name: 'messages', key: 'talkMessageColor', title: 'Message text', note: 'The color of a message\'s own text on those rows, and of the whole message a click opens under them. `row` draws it in the row\'s color, `plain` in the code text color, the head and the name keeping the row\'s color. Needs `toolStyle` chat.', options: ['row', 'plain'], sample: '' },
   { name: 'pies', key: 'pieStyle', title: 'Pie charts', note: 'How mermaid `pie` charts draw. `round` falls back to bars in ascii mode, with more slices than the theme has distinct colors (mono always) or in a narrow terminal.', options: ['round', 'bars'], sample: '```mermaid\npie title Time per reply stage\n    "Draw" : 9\n    "Paint" : 5\n    "Parse" : 3\n```' },
   { name: 'handoffs', key: 'handoffLayout', title: 'Hand-off cards', note: 'Where the Claude Command or Terminal badge sits in the card Claude draws when you must run something yourself. `stacked` puts it on its own line, each command indented `handoffIndent` columns under it; `column` puts it beside each command.', options: ['stacked', 'column'], sample: '' },
+  { name: 'steps', key: 'stepsTitle', title: 'Step titles', note: 'How the title of a set of steps draws above its numbered cards, when Claude hands you things to do in order, such as a test to run by hand. `strip` is a full-width band in the color of a ## heading with the title on it; `tint` a softer band, the heading color tinted into the background, the title in that color; `rule` the title followed by a thin rule.', options: ['strip', 'tint', 'rule'], sample: '' },
+  { name: 'places', key: 'placeStyle', title: 'Place names', note: 'How hand-off and step cards draw the name of the place where something happens, such as this session, Shell #1 or Session #2, each place in a color of its own. `underline` is the name in its color, underlined; `chip` the name on its color, in readable ink; `tint` the name in its color, on that color tinted into the background; `text` the name in bold, in its color.', options: ['underline', 'chip', 'tint', 'text'], sample: '' },
 ]
 
 export type SetupParts = { head: string; options: { value: string; text: string }[]; tail: string }
