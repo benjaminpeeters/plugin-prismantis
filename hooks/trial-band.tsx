@@ -2,7 +2,7 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { BandSite, TrialDelivery, TrialMark, TrialRun, TrialTab } from '../types'
 import { accentOf } from './cards'
-import { shade, width } from './render'
+import { shade, tap, width } from './render'
 import type { Style } from './theme'
 import type { BandRow, Picks, TrialCheck, TrialOption, TrialSpec, TrialVariable } from './trials'
 import { CLOSE, LEGEND_KEY, MARKS, MOVE_KEY, SEND_KEY, UNMARKED, checkEditKey, checkKey, chosenOption, isChosen, keptNotes, markGlyph, markedCount, markedRatio, noteLead, notesOf, optionKey, rowOf, variableEditKey, rowsChosen, selectKey, sendLabel, tabKey, variableOf } from './trials'
@@ -155,8 +155,6 @@ const TAP = 3
 const CHOSEN_GLYPH = '◆'
 
 const OPEN_GLYPH = '◇'
-
-export const tap = (glyph: string): string => ` ${glyph} `
 
 const cut = (v: BandView): 'truncate-end' | 'wrap' => (v.site === 'band' ? 'truncate-end' : 'wrap')
 

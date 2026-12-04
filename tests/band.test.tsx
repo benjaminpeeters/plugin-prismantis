@@ -1,10 +1,18 @@
+import type { ElementTable } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, test } from 'claude-code/testing'
 
-import { BAND_KEYS, KEYS_LINE, NOTES_LINE, bandKey, legendLines, rowDetail, stepRing, tap } from '../hooks/trial-band'
+import type { BandSite, TrialState } from '../types'
+
+import type { BandActions } from '../hooks/trial-band'
+import { BAND_KEYS, KEYS_LINE, NOTES_LINE, bandKey, drawTrialForm, legendLines, rowDetail, stepRing } from '../hooks/trial-band'
 import type { TrialSpec } from '../hooks/trials'
-import { LEGEND_KEY, MOVE_KEY, SEND_KEY, TRIAL_STATE, afterLead, bandRun, checkKey, checkEditKey, checkSummary, keptNotes, markInRun, moveInRun, noteInRun, noteLead, noteProblem, noteReply, optionKey, pickInRun, picksLine, readNote, rowOf, rowsChosen, selectInRun, selectKey, startRun, tabKey, variableEditKey } from '../hooks/trials'
-import { width } from '../hooks/render'
+import { LEGEND_KEY, MOVE_KEY, SEND_KEY, TRIAL_STATE, afterLead, bandRun, checkInRun, checkKey, checkEditKey, checkSummary, keptNotes, legendInRun, markInRun, moveInRun, noteInRun, noteLead, noteProblem, noteReply, optionKey, pickInRun, picksLine, readNote, rowOf, rowsChosen, selectInRun, selectKey, startRun, tabInRun, tabKey, variableEditKey } from '../hooks/trials'
+import { tap, width } from '../hooks/render'
+import { resolveStyle } from '../hooks/theme'
+import { DEFAULTS } from './manifest-defaults'
+import type { Drawn } from './tree'
+import { nodesOf, textOf } from './tree'
 
 const SPEC: TrialSpec = {
   name: 'cards',
@@ -21,44 +29,18 @@ const SPEC: TrialSpec = {
 
 const RUN = { origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
 
-const band = (maxRows: number) =>
-  ({
-    plugin: 'prismantis',
-    surface: 'terminal',
-    component: 'AbovePrompt',
-    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows, bodyColumns: 185, scroll: { offset: 0, bodyRows: maxRows - 1 }, view: {} },
-    viewport: { columns: 190, rows: 54 },
-  }) as never
-
-const PANE = { plugin: 'prismantis', surface: 'terminal', component: 'Pane', requestId: 'prismantis-trial', props: { title: 'Card looks trial 1', isFocused: false, bodyColumns: 84, placement: 'dock', scroll: { offset: 0, bodyRows: 90 }, view: {} }, viewport: { columns: 190, rows: 98 } } as never
-
-const output = (text: string) => ({ plugin: 'prismantis', surface: 'terminal', component: 'CommandOutput', props: { command: 'prismantis', args: 'try cards', text, isErrored: false }, viewport: { columns: 120, rows: 200 } }) as never
-
 const run = (state = startRun(TRIAL_STATE, SPEC, {}, null)) => bandRun(state)!
 
 const add = (target: string | null, text: string) => ({ kind: 'add' as const, target, text })
 
-const promptStandIn = (on: Parameters<TestBody>[1], draft = '') => {
+const promptStandIn = (on: Parameters<TestBody>[1]) => {
   const filled: string[] = []
-  on('prompt.read', () => ({ value: { text: draft, cursor: 0 } }) as never)
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }) as never)
   on('prompt.fill', (_$, e) => {
     filled.push(e.text)
     return { isFilled: true } as never
   })
   return filled
-}
-
-const paneStandIn = (on: Parameters<TestBody>[1]) => {
-  const log: string[] = []
-  on('ui.open', (_, e) => {
-    log.push(`open ${e.id}`)
-    return { value: { isPlaced: true as const } }
-  })
-  on('ui.close', (_, e) => {
-    log.push(`close ${e.id}`)
-    return { value: undefined }
-  })
-  return log
 }
 
 test('a mark is set by a click and cleared by a second click on it; another mark replaces it', () => {
@@ -144,23 +126,6 @@ test('band keys: j and k move by row within the tab, a digit picks, x chooses, e
   expect(rowOf(SEND_KEY)).toBeNull()
 })
 
-test('a ring move the band denies leaves the ring where it was: no ▸ and no row detail for a row the ring never reached', async ($, on) => {
-  promptStandIn(on)
-  let deny = false
-  on('ui.focus', { plugin: '*' }, () => (deny ? { deny: 'not drawn' } : {}))
-  await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })
-  const line = await $.ui.mount(band(30))
-  await line.press({ key: tabKey('checks') })
-  const focus = (element: string) => $.ui.focus({ component: 'AbovePrompt', requestId: 'band', plugin: 'prismantis', element, origin: { kind: 'plugin' } } as never)
-  await focus(checkKey('1'))
-  expect(await line.find({ type: 'Text', text: /^▸$/ })).toBeTruthy()
-  deny = true
-  await focus(checkKey('6'))
-  const detail = await line.find({ key: 'detail' })
-  expect(detail?.text.startsWith('1 cards sit')).toBe(true)
-  await line.unmount()
-})
-
 test('the legend names the marks and how a check takes them, ✎, ◆, the current pick, the ring row, notes and the keys', () => {
   expect(legendLines()).toEqual([
     "✓ works ✗ fails ~ likely ◐ partly ? unclear – cannot tell ○ not marked · a click on a check's mark moves it on: ✓ ✗ ~ ◐ ? – ○ · ✎ comment on the row · ◆ chosen row, ◇ not chosen yet · the lit chip is the current pick · ▸ the ring's row",
@@ -171,156 +136,112 @@ test('the legend names the marks and how a check takes them, ✎, ◆, the curre
   expect(KEYS_LINE).toContain('p pane or band')
 })
 
-test('every one-glyph button is three cells wide: the glyph with a clickable cell on each side', async ($, on) => {
-  promptStandIn(on)
-  await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })
-  const ui = await $.ui.mount(band(40))
-  const face = async (key: string) => (await ui.find({ key }))?.text ?? ''
-  for (const key of [selectKey('placeStyle'), variableEditKey('stepsTitle')]) expect(width(await face(key))).toBe(3)
-  await ui.press({ key: tabKey('checks') })
-  for (const key of [checkKey('1'), checkEditKey('6')]) expect(width(await face(key))).toBe(3)
+const STAND_IN = { Box: 'Box', Text: 'Text', Button: 'Button', Input: 'Input' } as unknown as ElementTable
+
+const STYLE = resolveStyle(DEFAULTS)
+
+type Harness = { tree: () => Drawn[]; byKey: (key: string) => Drawn | undefined; texts: () => string[]; press: (key: string) => void; state: () => TrialState }
+
+const harness = (options: { site?: BandSite; rows?: number; columns?: number; focus?: string | null; state?: TrialState } = {}): Harness => {
+  let state = options.state ?? startRun(TRIAL_STATE, SPEC, {}, null)
+  const change = (next: (s: TrialState) => TrialState) => {
+    state = next(state)
+  }
+  const act: BandActions = {
+    choose: (variable, n) => change(s => pickInRun(s, SPEC, 1, variable, n)),
+    mark: (id, mark) => change(s => markInRun(s, 1, id, mark)),
+    cycle: id => change(s => checkInRun(s, 1, id)),
+    edit: () => undefined,
+    note: () => undefined,
+    legend: () => change(s => legendInRun(s, 1)),
+    select: variable => change(s => selectInRun(s, SPEC, 1, variable)),
+    tab: tab => change(s => tabInRun(s, 1, tab)),
+    pane: () => change(s => moveInRun(s, 1)),
+    send: async () => undefined,
+  }
+  const draw = () =>
+    nodesOf(drawTrialForm({ el: STAND_IN, style: STYLE, feature: SPEC, run: bandRun(state)!, columns: options.columns ?? 185, rows: options.rows ?? 40, focus: options.focus ?? null, site: options.site ?? 'band', act }))
+  const keyOf = (node: Drawn) => node.key ?? (node.props?.key as string | undefined)
+  return {
+    tree: draw,
+    byKey: key => draw().find(node => keyOf(node) === key),
+    texts: () => draw().filter(node => node.type === 'Text').map(textOf),
+    press: key => {
+      const button = draw().find(node => keyOf(node) === key && node.type === 'Button')
+      if (!button?.onPress) throw new Error(`no button ${key} is drawn`)
+      button.onPress()
+    },
+    state: () => state,
+  }
+}
+
+test('every one-glyph button is three cells wide: the glyph with a clickable cell on each side', () => {
+  const band = harness()
+  for (const key of [selectKey('edge'), variableEditKey('mark')]) expect(width(textOf(band.byKey(key)))).toBe(3)
+  band.press(tabKey('checks'))
+  for (const key of [checkKey('1'), checkEditKey('2')]) expect(width(textOf(band.byKey(key)))).toBe(3)
   expect(tap('✓')).toBe(' ✓ ')
-  await ui.unmount()
 })
 
-test('with the legend open the band never outgrows its area: the legend takes the place of the rows when both do not fit', async ($, on) => {
-  promptStandIn(on)
-  await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })
-  const roomy = await $.ui.mount(band(40))
-  await roomy.press({ key: LEGEND_KEY })
-  await roomy.press({ key: tabKey('checks') })
-  expect(await roomy.find({ key: checkKey('6') })).toBeTruthy()
-  expect(await roomy.find({ type: 'Text', text: NOTES_LINE })).toBeTruthy()
-  await roomy.unmount()
-  const tight = await $.ui.mount(band(10))
-  expect(await tight.find({ key: checkKey('1') })).toBeUndefined()
-  expect(await tight.find({ type: 'Text', text: NOTES_LINE })).toBeTruthy()
-  expect(await tight.find({ key: 'legend' })).toMatchObject({ props: { backgroundColor: expect.any(String) } })
-  await tight.press({ key: LEGEND_KEY })
-  expect(await tight.find({ key: checkKey('1') })).toBeTruthy()
-  await tight.unmount()
+test('the band draws its head, the looks | checks tabs with a ? legend chip, and one tab of rows; a press changes the run', () => {
+  const band = harness()
+  expect(band.texts()).toContain('Sample cards trial 1')
+  for (const key of [tabKey('looks'), tabKey('checks'), LEGEND_KEY, SEND_KEY, MOVE_KEY, optionKey('edge', 2), optionKey('mark', 3)]) expect(band.byKey(key)).toBeTruthy()
+  expect(band.byKey(checkKey('1'))).toBeUndefined()
+  band.press(optionKey('mark', 2))
+  band.press(selectKey('mark'))
+  expect(picksLine(SPEC, bandRun(band.state())!)).toBe('edge1 round ?, mark2 star ✓')
+  expect(band.texts()).toContain('rows chosen 1/2')
+  band.press(tabKey('checks'))
+  band.press(checkKey('1'))
+  expect(bandRun(band.state())!.checks).toEqual({ '1': 'passed' })
+  expect(band.byKey(optionKey('edge', 1))).toBeUndefined()
 })
 
-test('⇱ pane moves the trial into a pane drawn like the band, the band keeps its head; ⇲ band moves it back and closes the pane; a reload opens the pane again', async ($, on) => {
-  promptStandIn(on)
-  mock.env(on, {})
-  on('session.start', () => ({ cwd: '/tmp' }))
-  const panes = paneStandIn(on)
-  await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })
-  const line = await $.ui.mount(band(30))
-  expect(await line.find({ type: 'Text', text: /^⇱ pane$/ })).toBeTruthy()
-  await line.press({ key: MOVE_KEY })
-  expect(panes).toEqual(['open prismantis-trial'])
-  expect(await line.find({ key: tabKey('looks') })).toBeUndefined()
-  expect(await line.find({ type: 'Text', text: /^⇲ band$/ })).toBeTruthy()
-  const pane = await $.ui.mount(PANE)
-  for (const key of [tabKey('looks'), LEGEND_KEY, MOVE_KEY, SEND_KEY, optionKey('placeStyle', 1), selectKey('placeStyle'), variableEditKey('placeStyle')]) expect(await pane.find({ key })).toBeTruthy()
-  expect(await pane.find({ type: 'Text', text: /^── $/ })).toBeTruthy()
-  await pane.press({ key: tabKey('checks') })
-  expect(await pane.find({ key: checkKey('1') })).toBeTruthy()
-  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
-  expect(panes).toEqual(['open prismantis-trial', 'open prismantis-trial'])
-  await pane.press({ key: MOVE_KEY })
-  expect(panes.at(-1)).toBe('close prismantis-trial')
-  expect(await line.find({ key: checkKey('1') })).toBeTruthy()
-  expect(await pane.find({ type: 'Text', text: /sits in the band/ })).toBeTruthy()
-  await pane.unmount()
-  await line.unmount()
+test('with the legend open the band never outgrows its area: the legend takes the place of the rows when both do not fit', () => {
+  const roomy = harness({ rows: 40 })
+  roomy.press(LEGEND_KEY)
+  roomy.press(tabKey('checks'))
+  expect(roomy.byKey(checkKey('2'))).toBeTruthy()
+  expect(roomy.texts()).toContain(NOTES_LINE)
+  expect(roomy.byKey('legend')?.props?.backgroundColor).toEqual(expect.any(String))
+  const tight = harness({ rows: 6, state: roomy.state() })
+  expect(tight.byKey(checkKey('1'))).toBeUndefined()
+  expect(tight.texts()).toContain(NOTES_LINE)
+  tight.press(LEGEND_KEY)
+  expect(tight.byKey(checkKey('1'))).toBeTruthy()
 })
 
-test('two run notes and two comments on a check both show, numbered, and both come in the sent line; -1 removes one', async ($, on) => {
-  const filled = promptStandIn(on)
-  await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })
-  const line = await $.ui.mount(band(30))
-  await line.press({ key: tabKey('checks') })
-  expect(await $.command.run({ command: 'prismantis', args: 'note first general one', ...RUN })).toMatchObject({ text: 'Note 1 kept on trial run 1.', isTextDisplayOnly: true })
-  expect(await $.command.run({ command: 'prismantis', args: 'note second general one', ...RUN })).toMatchObject({ text: 'Note 2 kept on trial run 1.' })
-  await $.command.run({ command: 'prismantis', args: 'note 3 lands low', ...RUN })
-  expect(await $.command.run({ command: 'prismantis', args: 'note 3 by one line', ...RUN })).toMatchObject({ text: 'Comment 2 kept on check 3 (trial run 1).' })
-  for (const text of [/^↳ 1\. first general one$/, /^↳ 2\. second general one$/, /^↳ 1\. lands low$/, /^↳ 2\. by one line$/]) expect(await line.find({ type: 'Text', text })).toBeTruthy()
-  await line.press({ key: SEND_KEY })
-  expect(filled.at(-1)).toBe('Card looks trial 1: baseline, picks: placeStyle1 underline ?, stepsTitle1 strip ?, checks: 1 ○ 2 ○ 3 ○ 4 ○ 5 ○ 6 ○ 7 ○ 8 ○, comments: 3 "lands low" "by one line", note: "first general one" "second general one"')
-  expect(await $.command.run({ command: 'prismantis', args: 'note 3 -1', ...RUN })).toMatchObject({ text: 'Comment 1 removed from check 3 (trial run 1); 1 left.' })
-  expect(await line.find({ type: 'Text', text: /^↳ by one line$/ })).toBeTruthy()
-  expect(await $.command.run({ command: 'prismantis', args: 'note 3 -4', ...RUN })).toMatchObject({ text: '✗ 3 has no note 4: its notes are 1 to 1; your text is back in the prompt' })
-  await line.unmount()
+test('⇱ pane leaves the band only its head; the pane draws the same head, tabs and rows as the band, with full check texts', () => {
+  const band = harness()
+  expect(textOf(band.byKey(MOVE_KEY))).toBe('p ⇱ pane')
+  band.press(MOVE_KEY)
+  expect(textOf(band.byKey(MOVE_KEY))).toBe('p ⇲ band')
+  expect(band.byKey(tabKey('looks'))).toBeUndefined()
+  const pane = harness({ site: 'pane', columns: 84, state: band.state() })
+  for (const key of [tabKey('looks'), LEGEND_KEY, MOVE_KEY, SEND_KEY, optionKey('edge', 1), selectKey('edge'), variableEditKey('edge')]) expect(pane.byKey(key)).toBeTruthy()
+  pane.press(tabKey('checks'))
+  expect(pane.tree().find(node => node.type === 'Text' && textOf(node) === '1 the border is round')?.props?.wrap).toBe('wrap')
+  const inBand = harness({ state: moveInRun(pane.state(), 1) })
+  expect(inBand.tree().find(node => node.type === 'Text' && textOf(node) === '1 the border is round')?.props?.wrap).toBe('truncate-end')
 })
 
-test('✎ puts /prismantis note <row> at the head of the prompt, keeping the draft', async ($, on) => {
-  const filled = promptStandIn(on, 'half a thought')
-  await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })
-  const line = await $.ui.mount(band(30))
-  await line.press({ key: variableEditKey('placeStyle') })
-  await line.press({ key: tabKey('checks') })
-  await line.press({ key: checkEditKey('3') })
-  expect(filled).toEqual(['/prismantis note placeStyle half a thought', '/prismantis note 3 half a thought'])
-  await line.unmount()
+test('two run notes and two comments on a check show numbered under their row; one note shows unnumbered', () => {
+  const noted = noteInRun(noteInRun(noteInRun(noteInRun(startRun(TRIAL_STATE, SPEC, {}, null), 1, add(null, 'first')), 1, add(null, 'second')), 1, add('2', 'lands low')), 1, add('2', 'by one line'))
+  const band = harness({ state: tabInRun(noteInRun(noted, 1, add('1', 'only one')), 1, 'checks') })
+  for (const text of ['↳ 1. first', '↳ 2. second', '↳ 1. lands low', '↳ 2. by one line', '↳ only one']) expect(band.texts()).toContain(text)
 })
 
-test('a note with no open band, or on a check the trial lacks, is refused and the typed command goes back in the prompt', async ($, on) => {
+test('the ring row is marked ▸ and its full text, with its comments, shows under the rows in the band', () => {
+  const state = tabInRun(noteInRun(startRun(TRIAL_STATE, SPEC, {}, null), 1, add('2', 'lands low')), 1, 'checks')
+  const band = harness({ state, focus: checkEditKey('2') })
+  expect(band.texts()).toContain('▸')
+  expect(textOf(band.byKey('detail'))).toBe('2 the marker shows · ✎ lands low')
+  expect(harness({ state }).byKey('detail')).toBeUndefined()
+})
+
+test('a note with no open band is refused and the typed command goes back in the prompt', async ($, on) => {
   const filled = promptStandIn(on)
   expect(await $.command.run({ command: 'prismantis', args: 'note 2 too early', ...RUN })).toMatchObject({ text: '✗ No trial band is open: `/prismantis try last` brings the last one back; your text is back in the prompt', isTextDisplayOnly: true })
-  await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })
-  expect(await $.command.run({ command: 'prismantis', args: 'note 9 off by one', ...RUN })).toMatchObject({ text: '✗ the Card looks trial has no check 9: its checks are 1, 2, 3, 4, 5, 6, 7, 8; your text is back in the prompt' })
-  expect(filled).toEqual(['/prismantis note 2 too early', '/prismantis note 9 off by one'])
-})
-
-test('a session start, as a reload or an option change brings, keeps the open band and its marks', async ($, on) => {
-  const filled = promptStandIn(on)
-  mock.env(on, {})
-  on('session.start', () => ({ cwd: '/tmp' }))
-  await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })
-  const line = await $.ui.mount(band(30))
-  await line.press({ key: tabKey('checks') })
-  await line.press({ key: checkKey('2') })
-  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
-  expect(await line.find({ type: 'Text', text: /^Card looks trial 1$/ })).toBeTruthy()
-  await line.press({ key: SEND_KEY })
-  expect(filled).toEqual(['Card looks trial 1: baseline, picks: placeStyle1 underline ?, stepsTitle1 strip ?, checks: 1 ○ 2 ✓ 3 ○ 4 ○ 5 ○ 6 ○ 7 ○ 8 ○'])
-  await line.unmount()
-})
-
-test('the band ends with /prismantis try close or when another trial starts; /prismantis try last brings it back', async $ => {
-  expect((await $.command.run({ command: 'prismantis', args: 'try last', ...RUN })).text).toBe('No trial run to bring back yet.\nOpen trials: /prismantis try cards')
-  await $.command.run({ command: 'prismantis', args: 'try cards stepsTitle2', ...RUN })
-  const line = await $.ui.mount(band(30))
-  expect((await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })).text).toBe('Card looks trial 2: baseline')
-  expect(await line.find({ type: 'Text', text: /^Card looks trial 2$/ })).toBeTruthy()
-  expect((await $.command.run({ command: 'prismantis', args: 'try close', ...RUN })).text).toBe('Trial band of run 2 ended: `/prismantis try last` brings it back.')
-  expect(await line.find({ type: 'Text', text: /trial 2/ })).toBeUndefined()
-  expect((await $.command.run({ command: 'prismantis', args: 'try last', ...RUN })).text).toBe('Card looks trial 2: baseline')
-  expect(await line.find({ type: 'Text', text: /^Card looks trial 2$/ })).toBeTruthy()
-  await line.unmount()
-})
-
-test('pressing the current option keeps its row chosen; two pick changes made at once both reach the transcript', async ($, on) => {
-  promptStandIn(on)
-  const head = (await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })).text ?? ''
-  const shown = await $.ui.mount(output(`prismantis: ${head}\n`))
-  const line = await $.ui.mount(band(30))
-  await line.press({ key: selectKey('placeStyle') })
-  await line.press({ key: optionKey('placeStyle', 1) })
-  expect(await line.find({ type: 'Text', text: /^rows chosen 1\/2$/ })).toBeTruthy()
-  await Promise.all([line.press({ key: optionKey('placeStyle', 3) }), line.press({ key: optionKey('stepsTitle', 2) })])
-  for (const text of [/^placeStyle3 $/, /^stepsTitle2 $/]) expect(await shown.find({ type: 'Text', text })).toBeTruthy()
-  expect(await line.find({ type: 'Text', text: /^rows chosen 0\/2$/ })).toBeTruthy()
-  await line.unmount()
-  await shown.unmount()
-})
-
-test('a pick change redraws the trial in the transcript; a mark, a choice or the legend leaves its drawing unchanged', async ($, on) => {
-  promptStandIn(on)
-  const head = (await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })).text ?? ''
-  const shown = await $.ui.mount(output(`prismantis: ${head}\n`))
-  const line = await $.ui.mount(band(30))
-  await line.press({ key: optionKey('stepsTitle', 3) })
-  expect(await shown.find({ type: 'Text', text: /^stepsTitle3 $/ })).toBeTruthy()
-  const before = JSON.stringify(await shown.drawn())
-  await line.press({ key: selectKey('stepsTitle') })
-  await line.press({ key: LEGEND_KEY })
-  await line.press({ key: tabKey('checks') })
-  await line.press({ key: checkKey('1') })
-  expect(JSON.stringify(await shown.drawn())).toBe(before)
-  await line.unmount()
-  await shown.unmount()
+  expect(filled).toEqual(['/prismantis note 2 too early'])
 })

@@ -21,9 +21,8 @@ import type { Opening, PlaceKind, Places } from './places'
 import type { BandSite, ContinuingStep, RunMark, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
 import type { StepSet, StepTools } from './steps'
 import { STEPS_SAMPLE, STEPS_TOOL, STEPS_TOOL_SPEC, cycled, drawSteps, stepsOpenings, stepsResult, toolSteps } from './steps'
-import { CARDS_TRIAL, cardsLook } from './cards-trial'
-import type { TrialFeature, TrialShown, TrialView } from './trials'
-import { CLOSE, LAST, NOTE_WORD, NOTHING_TO_CLOSE, NO_BAND, TRIAL_SHAPE, TRIAL_STATE, afterLead, bandRun, checkedSpec, checkInRun, checkSummary, closeBand, closedNote, deliverInRun, keptNotes, lastRun, legendInRun, markInRun, moveInRun, noteInRun, noteProblem, selectInRun, noTrial, noteLead, noteReply, pickInRun, pickNotes, readHead, readNote, readPicks, readTrialArgs, reopenRun, startRun, tabInRun, trialHead, trialList } from './trials'
+import type { TrialFeature, TrialShown, TrialSpec, TrialView } from './trials'
+import { CLOSE, LAST, NOTE_WORD, NOTHING_TO_CLOSE, NO_BAND, TRIAL_SHAPE, TRIAL_STATE, afterLead, bandRun, checkedTrials, checkInRun, checkSummary, closeBand, closedNote, deliverInRun, keptNotes, lastRun, legendInRun, markInRun, moveInRun, noteInRun, noteProblem, selectInRun, noTrial, noteLead, noteReply, pickInRun, pickNotes, readHead, readNote, readPicks, readTrialArgs, reopenRun, startRun, tabInRun, trialHead, trialList } from './trials'
 import type { BandActions, BandCommand, BandPress, BandView } from './trial-band'
 import { BAND_KEYS, bandKey, drawTrialForm, missingTrial, stepRing } from './trial-band'
 import { NO_FLOW, closeWindow, continuesAt, endStep, handoffFlow, isStep, nextHandoffOnly, openWindow, stepTexts, toolInWindow, withFlow } from './turns'
@@ -604,18 +603,13 @@ const stepsBox = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Style
   <el.Box key={key} paddingLeft={CARD_INDENT}>{drawSteps(el, style, set, card, key, proseMeasure(style, columns))}</el.Box>
 )
 
-const drawCardsTrial = async ($: EngineInterface, { el, style, picks, columns }: TrialView): Promise<RenderElement[]> => {
-  const drawn: Style = { ...style, ...cardsLook(picks), copyButtons: true }
-  const card = handoffCard(cardButtons($, el, drawn), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), 'trial:cards:', [])
-  return [
-    stepsBox(el, drawn, STEPS_SAMPLE, await stepTools($, el, card), 'trial-steps', columns),
-    placedCard(el, drawn, HANDOFF_SAMPLE, card, 'trial-handoff', columns),
-  ]
+const TRIAL_SPECS: readonly TrialSpec[] = checkedTrials<TrialSpec>([])
+
+const drawTrialContent = async (_$: EngineInterface, name: string, _view: TrialView): Promise<RenderElement[]> => {
+  throw new Error(`The ${name} trial has no draw function in drawTrialContent`)
 }
 
-const CARDS = checkedSpec(CARDS_TRIAL)
-
-const trialsOf = ($: EngineInterface): TrialFeature[] => [{ ...CARDS, draw: (view: TrialView) => drawCardsTrial($, view) }]
+const trialsOf = ($: EngineInterface): TrialFeature[] => TRIAL_SPECS.map(spec => ({ ...spec, draw: (view: TrialView) => drawTrialContent($, spec.name, view) }))
 
 const drawTrial = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, shown: TrialShown<TrialFeature>, columns: number): Promise<RenderElement> => {
   const kept = (await read($, trialPicks))[String(shown.run)]
@@ -683,9 +677,9 @@ const sendResults = async ($: EngineInterface, feature: TrialFeature, run: Trial
 
 const reopenTrial = async ($: EngineInterface, trials: readonly TrialFeature[]): Promise<string> => {
   const last = lastRun(await read($, trialState))
-  if (!last) return `No trial run to bring back yet.\n${noTrial(trials, undefined)}`
+  if (!last) return `No trial run to bring back yet.\n\n${noTrial(trials, undefined)}`
   const feature = trials.find(f => f.name === last.feature)
-  if (!feature) return `Trial run ${last.run} is a ${last.feature} trial, which is not offered now: its option is off, or the trial was removed.\n${noTrial(trials, undefined)}`
+  if (!feature) return `Trial run ${last.run} is a ${last.feature} trial, which is not offered now: its option is off, or the trial was removed.\n\n${noTrial(trials, undefined)}`
   await leavePane($)
   await changeTrials($, state => reopenRun(state, last.run))
   await seatPane($)

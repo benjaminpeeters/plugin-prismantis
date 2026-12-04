@@ -45,6 +45,8 @@ export const width = (s: string): number =>
   : s.length === 1 ? (ZERO.test(s) ? 0 : WIDE.test(s) ? 2 : 1)
   : graphemes(s).reduce((w, g) => (ZERO.test(g) ? w : w + (WIDE.test(g) ? 2 : 1)), 0)
 
+export const tap = (glyph: string): string => ` ${glyph} `
+
 const widestLine = (text: string): number => Math.max(...text.split('\n').map(width))
 
 const wrapRanges = (text: string, w: number): [number, number][] => {

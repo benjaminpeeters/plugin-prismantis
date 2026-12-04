@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { HANDOFF_TOOL } from '../hooks/handoff'
 import type { Places } from '../hooks/places'
-import { headingColor } from '../hooks/render'
+import { headingColor, width } from '../hooks/render'
 import { STEPS_SAMPLE, STEPS_TOOL, answerText, stepsResult, toolSteps } from '../hooks/steps'
 import { PLACE_STYLES, STEPS_TITLES, resolveStyle } from '../hooks/theme'
 import { labelled } from './buttons'
@@ -117,7 +117,7 @@ for (const placeStyle of PLACE_STYLES) {
       if (placeStyle === 'chip' || placeStyle === 'tint') expect(node.props.backgroundColor).toBeDefined()
       if (placeStyle === 'text') expect([node.props.bold, node.props.backgroundColor]).toEqual([true, undefined])
     }
-    const pluses = await ui.findAll({ type: 'Text', text: /^ \+$/ })
+    const pluses = await ui.findAll({ type: 'Text', text: /^\+$/ })
     expect(pluses.map(node => node.props.color)).toEqual(
       ['Shell #2', 'Session #2', 'Shell #3'].map(name => (placeStyle === 'chip' ? nodes[PLACE_NAMES.indexOf(name)]![0]!.props.backgroundColor : nodes[PLACE_NAMES.indexOf(name)]![0]!.props.color)),
     )
@@ -134,7 +134,7 @@ test('a drawn steps call with a tell step at a named place is refused, and its r
   })
   const ui = await $.ui.mount(stepsRow(input, 'terminal') as never)
   expect(await ui.find({ type: 'Text', text: /^1$/ })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^○$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^ ○ $/ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -144,7 +144,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     for (const n of [1, 2, 3, 4, 5, 6, 7]) expect(await ui.find({ type: 'Text', text: new RegExp(`^2\\.${n}$`) })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /^where$/ })).toBeUndefined()
     for (const name of PLACE_NAMES) expect(await ui.find({ type: 'Text', text: new RegExp(`^${name}$`) })).toBeTruthy()
-    expect(await ui.findAll({ type: 'Text', text: /^ \+$/ })).toHaveLength(3)
+    expect(await ui.findAll({ type: 'Text', text: /^\+$/ })).toHaveLength(3)
     expect(await ui.find({ type: 'Text', text: /, a terminal|a Claude session|another session/ })).toBeUndefined()
     await ui.unmount()
   })
@@ -165,19 +165,21 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
     const boxes = await ui.findAll({ type: 'Box' })
     expect(boxes.some(box => box.props.paddingLeft === 2)).toBe(true)
-    expect(boxes.filter(box => box.props.width === 80 - '2.7'.length - 2 && box.props.borderStyle === 'round')).toHaveLength(7)
+    expect(boxes.filter(box => box.props.width === 80 - ' ○ +'.length - 2 && box.props.borderStyle === 'round')).toHaveLength(7)
     await ui.unmount()
   })
 
-  test(`${surface}: the marker under a step number cycles not done, done, failed, not done`, async $ => {
+  test(`${surface}: the marker under a step number is a three-cell button and cycles not done, done, failed, not done`, async $ => {
     const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
-    expect(await ui.findAll({ type: 'Text', text: /^○$/ })).toHaveLength(7)
+    expect(await ui.findAll({ type: 'Text', text: /^ ○ $/ })).toHaveLength(7)
+    expect(width((await ui.find({ key: 'st-1.status0' }))?.text ?? '')).toBe(3)
     await ui.press({ key: 'st-1.status0' })
-    expect(await ui.findAll({ type: 'Text', text: /^✓$/ })).toHaveLength(1)
+    expect(await ui.findAll({ type: 'Text', text: /^ ✓ $/ })).toHaveLength(1)
     await ui.press({ key: 'st-1.status0' })
-    expect(await ui.findAll({ type: 'Text', text: /^✗$/ })).toHaveLength(1)
+    expect(await ui.findAll({ type: 'Text', text: /^ ✗ $/ })).toHaveLength(1)
+    expect(width((await ui.find({ key: 'st-1.status0' }))?.text ?? '')).toBe(3)
     await ui.press({ key: 'st-1.status0' })
-    expect(await ui.findAll({ type: 'Text', text: /^○$/ })).toHaveLength(7)
+    expect(await ui.findAll({ type: 'Text', text: /^ ○ $/ })).toHaveLength(7)
     await ui.unmount()
   })
 

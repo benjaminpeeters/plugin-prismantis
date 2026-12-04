@@ -1,8 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { TrialSpec } from '../hooks/trials'
-import { CARDS_TRIAL, cardsLook } from '../hooks/cards-trial'
-import { SEND_KEY, TRIAL_STATE, bandRun, checkInRun, checkKey, checkSummary, checkedSpec, chosenOption, closeBand, deliverInRun, lastRun, noTrial, optionKey, pickInRun, readHead, readPicks, readTrialArgs, reopenRun, sendLabel, startRun, switchPick, tabKey, trialHead, trialList } from '../hooks/trials'
+import { DECIDED, NOTHING_TO_CLOSE, TRIAL_STATE, bandRun, checkInRun, checkSummary, checkedDecisions, checkedSpec, checkedTrials, chosenOption, closeBand, deliverInRun, lastRun, noTrial, pickInRun, readHead, readPicks, readTrialArgs, reopenRun, sendLabel, startRun, switchPick, trialHead, trialList } from '../hooks/trials'
 
 const SPEC: TrialSpec = {
   name: 'cards',
@@ -115,9 +114,9 @@ test('the list names every variable and option, option 1 marked as the baseline'
   expect(list).toContain('A ✎ on any row, a variable or a check (or e on the ring), puts `/prismantis note <variable or check id> ` in the prompt: write after it, and Enter keeps it as that row\'s comment; `/prismantis note <text>` keeps a note on the whole run (n). Notes add up: each one is kept with a number, and `-<n>` instead of a text removes note n of that row or of the run. Nothing of it goes to Claude.')
   expect(list).toContain('The band ends when another trial starts or with `/prismantis try close`; `/prismantis try last` brings it back.')
   expect(list).toContain('- 2 the marker shows')
-  expect(noTrial([SPEC], undefined)).toBe('Open trials: /prismantis try cards')
+  expect(noTrial([SPEC], undefined)).toBe('Open trials: /prismantis try cards.')
   expect(noTrial([], undefined)).toBe('No trial is open right now.')
-  expect(noTrial([SPEC], bandRun(startRun(startRun(TRIAL_STATE, SPEC, {}, null), SPEC, {}, null)))).toBe('Open trials: /prismantis try cards\n`/prismantis try last` brings back the band of trial run 2 (cards).')
+  expect(noTrial([SPEC], bandRun(startRun(startRun(TRIAL_STATE, SPEC, {}, null), SPEC, {}, null)))).toBe('Open trials: /prismantis try cards.\n\n`/prismantis try last` brings back the band of trial run 2 (cards).')
 })
 
 test('a cycled check goes ○ → ✓ → ✗ → ~ → ◐ → ? → – → ○ in its own run, and the summary names the run, its picks and every mark on one line', () => {
@@ -135,93 +134,31 @@ test('a cycled check goes ○ → ✓ → ✗ → ~ → ◐ → ? → – → �
   expect(state.runs[1]!.checks).toEqual({})
 })
 
-test('the cards trial offers placeStyle and stepsTitle, the manifest default first, and reads a pick back as the look', () => {
-  expect(CARDS_TRIAL.variables.map(v => [v.name, v.options.map(o => o.short)])).toEqual([
-    ['placeStyle', ['underline', 'chip', 'tint', 'text']],
-    ['stepsTitle', ['strip', 'tint', 'rule']],
-  ])
-  expect(cardsLook({})).toEqual({ placeStyle: 'underline', stepsTitle: 'strip' })
-  expect(cardsLook({ placeStyle: 2, stepsTitle: 3 })).toEqual({ placeStyle: 'chip', stepsTitle: 'rule' })
-  expect(readPicks(CARDS_TRIAL, ['placeStyle4'])).toEqual({ ok: true, picks: { placeStyle: 4 } })
+test('a decided row never comes back in the trial it was decided in; a trial of another feature may offer the same name; two trials with one name are refused', () => {
+  expect(DECIDED.length).toBeGreaterThan(0)
+  for (const decision of DECIDED) {
+    expect(() => checkedSpec({ ...SPEC, name: decision.feature, variables: [{ name: decision.variable, what: 'again', options: [{ short: 'a', say: 'a' }] }] })).toThrow(
+      `The ${decision.feature} trial offers ${decision.variable}, decided on ${decision.decided} (${decision.pick}): a decided row never comes back in a trial`,
+    )
+  }
+  const other = { ...SPEC, name: 'tables', variables: [{ name: 'layout', what: 'table layout', options: [{ short: 'a', say: 'a' }] }] }
+  expect(checkedSpec(other)).toBe(other)
+  expect(checkedTrials([SPEC])).toEqual([SPEC])
+  expect(() => checkedTrials([SPEC, SPEC])).toThrow('Two trials are named cards')
 })
 
-const BAND = {
-  plugin: 'prismantis',
-  surface: 'terminal',
-  component: 'AbovePrompt',
-  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 29 }, view: {} },
-  viewport: { columns: 120, rows: 60 },
-} as never
-
-const output = (text: string) => ({ plugin: 'prismantis', surface: 'terminal', component: 'CommandOutput', props: { command: 'prismantis', args: 'try cards', text, isErrored: false }, viewport: { columns: 120, rows: 200 } }) as never
-
-test('/prismantis try lists the cards trial; with it open, the band switches the look in place, marks checks and sends them to the prompt', async ($, on) => {
-  const filled: string[] = []
-  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }) as never)
-  on('prompt.fill', (_$, e) => {
-    filled.push(e.text)
-    return { isFilled: true } as never
-  })
-  expect((await $.command.run({ command: 'prismantis', args: 'try', ...RUN })).text).toBe('Open trials: /prismantis try cards')
-  const head = (await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })).text ?? ''
-  expect(head).toBe('Card looks trial 1: baseline')
-  const shown = await $.ui.mount(output(`prismantis: ${head}\n`))
-  expect(await shown.find({ type: 'Text', text: /^Shell #2$/ })).toMatchObject({ props: { underline: true } })
-  expect(await shown.find({ type: 'Text', text: /^Claude Command$/ })).toBeTruthy()
-  const band = await $.ui.mount(BAND)
-  for (const text of [/^Card looks trial 1$/, /^placeStyle$/, /^stepsTitle$/, /^ checks 0\/8 $/, /^send results$/]) expect(await band.find({ type: 'Text', text })).toBeTruthy()
-  await band.press({ key: optionKey('placeStyle', 2) })
-  expect(await shown.find({ type: 'Text', text: /^ Shell #2 $/ })).toBeTruthy()
-  await band.press({ key: tabKey('checks') })
-  expect(await band.find({ type: 'Text', text: /^6 \/prismantis try alone lists the open trials$/ })).toBeTruthy()
-  await band.press({ key: checkKey('1') })
-  await band.press({ key: checkKey('3') })
-  await band.press({ key: checkKey('3') })
-  await band.press({ key: SEND_KEY })
-  expect(filled).toEqual(['Card looks trial 1: placeStyle2, picks: placeStyle2 chip ?, stepsTitle1 strip ?, checks: 1 ✓ 2 ○ 3 ✗ 4 ○ 5 ○ 6 ○ 7 ○ 8 ○'])
-  expect((await $.command.run({ command: 'prismantis', args: 'try close', ...RUN })).text).toBe('Trial band of run 1 ended: `/prismantis try last` brings it back.')
-  expect(await band.find({ type: 'Text', text: /Card looks/ })).toBeUndefined()
-  expect((await $.command.run({ command: 'prismantis', args: 'try close', ...RUN })).text).toBe('No trial band is open: `/prismantis try last` brings the last one back.')
-  await band.unmount()
-  await shown.unmount()
+test('a decided list entry with a variable that is not letters only, a date that is not YYYY-MM-DD or a repeated feature and variable is refused', () => {
+  const good = { feature: 'band', variable: 'layout', pick: 'columns', decided: '2026-12-04' } as const
+  expect(checkedDecisions([good])).toEqual([good])
+  expect(() => checkedDecisions([{ ...good, variable: 'layout2' }])).toThrow('The decision on band layout2 names a variable that is not letters only')
+  expect(() => checkedDecisions([{ ...good, decided: '2026-12-4' }])).toThrow('The decision on band layout is dated 2026-12-4, not YYYY-MM-DD')
+  expect(() => checkedDecisions([good, { ...good, pick: 'rows' }])).toThrow('The decision on band layout is listed twice')
+  expect(checkedDecisions([good, { ...good, feature: 'tables' }])).toHaveLength(2)
 })
 
-test('with to, send results goes to that session as the same one line and the band says sent, or why not; nothing goes to the prompt', async ($, on) => {
-  const sends: { to: string; text: string }[] = []
-  const filled: string[] = []
-  let answer: { isDelivered: true } | { isDelivered: false; reason: string } = { isDelivered: true }
-  on('session.send', (_$, e) => {
-    sends.push({ to: e.to, text: e.text })
-    return answer
-  })
-  on('prompt.fill', (_$, e) => {
-    filled.push(e.text)
-    return { isFilled: true } as never
-  })
-  expect((await $.command.run({ command: 'prismantis', args: `try cards to ${ID} stepsTitle3`, ...RUN })).text).toBe('Card looks trial 1: stepsTitle3')
-  const band = await $.ui.mount(BAND)
-  expect(await band.find({ type: 'Text', text: /^send to c26c3173$/ })).toBeTruthy()
-  await band.press({ key: tabKey('checks') })
-  await band.press({ key: checkKey('2') })
-  await band.press({ key: SEND_KEY })
-  expect(sends).toEqual([{ to: ID, text: 'Card looks trial 1: stepsTitle3, picks: placeStyle1 underline ?, stepsTitle3 rule ?, checks: 1 ○ 2 ✓ 3 ○ 4 ○ 5 ○ 6 ○ 7 ○ 8 ○' }])
-  expect(await band.find({ type: 'Text', text: /^sent$/ })).toBeTruthy()
-  await band.press({ key: tabKey('looks') })
-  await band.press({ key: optionKey('placeStyle', 3) })
-  expect(await band.find({ type: 'Text', text: /^sent$/ })).toBeUndefined()
-  expect(await band.find({ type: 'Text', text: /^send to c26c3173$/ })).toBeTruthy()
-  answer = { isDelivered: false, reason: 'the recipient is gone' }
-  await band.press({ key: SEND_KEY })
-  expect(await band.find({ type: 'Text', text: /^not sent: the recipient is gone$/ })).toBeTruthy()
-  expect(filled).toEqual([])
-  await band.unmount()
-})
-
-test('a malformed session id after to is refused with the trial list, and opens no band', async $ => {
-  const text = (await $.command.run({ command: 'prismantis', args: 'try cards to me', ...RUN })).text ?? ''
-  expect(text.startsWith('me is not a session id')).toBe(true)
-  expect(text).toContain('With `to <session id>` among the words')
-  const band = await $.ui.mount(BAND)
-  expect(await band.find({ type: 'Text', text: /Card looks/ })).toBeUndefined()
-  await band.unmount()
+test('with no trial offered, /prismantis try says so, try last and try close find nothing, and a trial name it does not offer gets the same answer', async $ => {
+  expect((await $.command.run({ command: 'prismantis', args: 'try', ...RUN })).text).toBe('No trial is open right now.')
+  expect((await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })).text).toBe('No trial is open right now.')
+  expect((await $.command.run({ command: 'prismantis', args: 'try last', ...RUN })).text).toBe('No trial run to bring back yet.\n\nNo trial is open right now.')
+  expect((await $.command.run({ command: 'prismantis', args: 'try close', ...RUN })).text).toBe(NOTHING_TO_CLOSE)
 })

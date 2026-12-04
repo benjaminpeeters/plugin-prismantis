@@ -267,8 +267,41 @@ const CHECK_ID = /^[a-zA-Z0-9_-]+$/
 
 const doubled = (names: readonly string[]): string | undefined => names.find((name, i) => names.indexOf(name) !== i)
 
+export type Decision = { feature: string; variable: string; pick: string; decided: `${number}-${number}-${number}` }
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/
+
+export const checkedDecisions = (decisions: readonly Decision[]): readonly Decision[] => {
+  const bad = decisions.find(d => !VARIABLE_NAME.test(d.variable))
+  if (bad) throw new Error(`The decision on ${bad.feature} ${bad.variable} names a variable that is not letters only`)
+  const undated = decisions.find(d => !DATE.test(d.decided))
+  if (undated) throw new Error(`The decision on ${undated.feature} ${undated.variable} is dated ${undated.decided}, not YYYY-MM-DD`)
+  const twice = doubled(decisions.map(d => `${d.feature} ${d.variable}`))
+  if (twice !== undefined) throw new Error(`The decision on ${twice} is listed twice`)
+  return decisions
+}
+
+export const DECIDED: readonly Decision[] = checkedDecisions([
+  { feature: 'cards', variable: 'placeStyle', pick: 'underline', decided: '2026-12-04' },
+  { feature: 'cards', variable: 'stepsTitle', pick: 'strip', decided: '2026-12-04' },
+  { feature: 'band', variable: 'place', pick: 'compact', decided: '2026-12-04' },
+  { feature: 'band', variable: 'display', pick: 'section', decided: '2026-12-04' },
+  { feature: 'band', variable: 'background', pick: 'tint', decided: '2026-12-04' },
+  { feature: 'band', variable: 'separation', pick: 'none', decided: '2026-12-04' },
+  { feature: 'band', variable: 'buttons', pick: 'chips', decided: '2026-12-04' },
+  { feature: 'band', variable: 'labels', pick: 'plain', decided: '2026-12-04' },
+  { feature: 'band', variable: 'layout', pick: 'columns', decided: '2026-12-04' },
+  { feature: 'band', variable: 'marks', pick: 'cell', decided: '2026-12-04' },
+])
+
+const refuseDecided = (feature: TrialSpec): void => {
+  const decided = DECIDED.find(d => d.feature === feature.name && feature.variables.some(v => v.name === d.variable))
+  if (decided) throw new Error(`The ${decided.feature} trial offers ${decided.variable}, decided on ${decided.decided} (${decided.pick}): a decided row never comes back in a trial`)
+}
+
 export const checkedSpec = <T extends TrialSpec>(feature: T): T => {
   if (feature.name === LAST || feature.name === CLOSE) throw new Error(`A trial cannot be named ${feature.name}: \`/prismantis try ${LAST}\` and \`/prismantis try ${CLOSE}\` are taken`)
+  refuseDecided(feature)
   const bad = feature.variables.find(v => !VARIABLE_NAME.test(v.name))
   if (bad) throw new Error(`The ${feature.name} trial's variable ${bad.name} is not letters only, so \`${bad.name}2\` could not be read back`)
   if (!feature.variables.length) throw new Error(`The ${feature.name} trial has no variables`)
@@ -283,6 +316,12 @@ export const checkedSpec = <T extends TrialSpec>(feature: T): T => {
   const check = doubled(feature.checks.map(c => c.id))
   if (check !== undefined) throw new Error(`The ${feature.name} trial has two checks with id ${check}`)
   return feature
+}
+
+export const checkedTrials = <T extends TrialSpec>(features: readonly T[]): readonly T[] => {
+  const twice = doubled(features.map(f => f.name))
+  if (twice !== undefined) throw new Error(`Two trials are named ${twice}`)
+  return features.map(checkedSpec)
 }
 
 export const trialHead = (feature: TrialSpec, run: number, picks: Picks): string => {
@@ -304,7 +343,7 @@ export const trialCommand = (feature: TrialSpec): string => `/prismantis try ${f
 const lastLine = (run: TrialRun): string => `\`/prismantis try ${LAST}\` brings back the band of trial run ${run.run} (${run.feature}).`
 
 export const noTrial = (features: readonly TrialSpec[], last: TrialRun | undefined): string =>
-  [features.length ? `Open trials: ${features.map(trialCommand).join(', ')}` : 'No trial is open right now.', ...(last ? [lastLine(last)] : [])].join('\n')
+  [features.length ? `Open trials: ${features.map(trialCommand).join(', ')}.` : 'No trial is open right now.', ...(last ? [lastLine(last)] : [])].join('\n\n')
 
 export const closedNote = (run: number): string => `Trial band of run ${run} ended: \`/prismantis try ${LAST}\` brings it back.`
 

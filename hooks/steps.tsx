@@ -5,7 +5,7 @@ import type { CardEntry, CardTools, Line, Painted } from './cards'
 import { FRAME, GAPS, accentOf, badgeWidthOf, buttonsWidth, drawEntry, paintPlaces, runnable, textRoom } from './cards'
 import type { CardKind, Opened, Opening, Places, TerminalWhere, Where } from './places'
 import { CARD_KINDS, HERE, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf, withEntry } from './places'
-import { headingColor, inkOn, softBand, width } from './render'
+import { headingColor, inkOn, softBand, tap, width } from './render'
 import type { Style } from './theme'
 
 type StepLines = { text: string; note?: string; warning?: string }
@@ -224,11 +224,11 @@ export const cycled = (record: Readonly<Record<string, Verdict>>, key: string): 
 export const STATUS_GLYPH = { none: '○', passed: '✓', failed: '✗' } as const
 
 export const statusFace = ({ Text }: ElementTable, style: Style, status: Verdict | undefined): RenderElement => {
-  if (status === undefined) return <Text dimColor>{STATUS_GLYPH.none}</Text>
-  return <Text bold color={status === 'passed' ? style.theme.diffAdded : style.theme.diffRemoved}>{STATUS_GLYPH[status]}</Text>
+  if (status === undefined) return <Text dimColor>{tap(STATUS_GLYPH.none)}</Text>
+  return <Text bold color={status === 'passed' ? style.theme.diffAdded : style.theme.diffRemoved}>{tap(STATUS_GLYPH[status])}</Text>
 }
 
-const OPENED = ' +'
+const OPENED = '+'
 
 type StepDrawing = { el: ElementTable; style: Style; set: StepSet; tools: StepTools; key: string; paint: Painted; cell: number }
 
@@ -253,7 +253,7 @@ export const drawSteps = (el: ElementTable, style: Style, set: StepSet, tools: S
   const cards = set.steps.map(stepCard)
   const paint = paintPlaces(style, cards, tools.places)
   const mark = width(OPENED)
-  const cell = Math.max(...set.steps.map((_, i) => width(stepNumber(set, i))), 1 + (cards.some(e => e.opens) ? mark : 0))
+  const cell = Math.max(...set.steps.map((_, i) => width(stepNumber(set, i))), width(tap(STATUS_GLYPH.none)) + (cards.some(e => e.opens) ? mark : 0))
   const d: StepDrawing = { el, style, set, tools, key, paint, cell }
   const beside = cell + GAPS
   const card = (e: CardEntry, i: number) => {
