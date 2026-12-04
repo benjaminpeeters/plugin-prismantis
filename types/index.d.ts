@@ -16,7 +16,28 @@ export type Verdict = 'passed' | 'failed'
 
 export type TrialDelivery = { delivered: true } | { delivered: false; reason: string }
 
-export type TrialRun = { run: number; feature: string; picks: Record<string, number>; checks: Record<string, Verdict>; to: string | null; delivery: TrialDelivery | null }
+export type TrialMark = 'passed' | 'failed' | 'likely' | 'partly' | 'unclear' | 'unassessed'
+
+export type TrialTab = 'looks' | 'checks'
+
+export type BandSite = 'band' | 'pane'
+
+export type TrialFocus = { site: BandSite; key: string } | null
+
+export type TrialRunView = { legend: boolean; tab: TrialTab; inPane: boolean }
+
+export type TrialRun = {
+  run: number
+  feature: string
+  picks: Record<string, number>
+  checks: Record<string, TrialMark>
+  comments: Record<string, string[]>
+  note: string[]
+  chosen: string[]
+  view: TrialRunView
+  to: string | null
+  delivery: TrialDelivery | null
+}
 
 export type TrialState = { runs: TrialRun[]; band: number | null }
 
@@ -35,7 +56,9 @@ declare module 'claude-code' {
       unfolded: string[]
       handoffRuns: Record<string, RunMark>
       stepsStatus: Record<string, Verdict>
-      trialState: TrialState
+      trialState: Shaped<TrialState>
+      bandFocus: TrialFocus
+      trialPicks: Shaped<Record<string, Record<string, number>>>
       sent: { text: string; at: number }[]
       turnEnds: { durationMs: number; at: number }[]
       replies: { durationMs: number; at: number; text: string }[]

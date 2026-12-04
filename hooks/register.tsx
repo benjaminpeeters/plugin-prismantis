@@ -18,12 +18,14 @@ import { cardGlyph } from './cards'
 import type { CalledCard, Handoff, HandoffCard } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawPointer, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
 import type { Opening, PlaceKind, Places } from './places'
-import type { ContinuingStep, RunMark, TrialRun, TurnWindow, Verdict } from '../types'
+import type { BandSite, ContinuingStep, RunMark, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
 import type { StepSet, StepTools } from './steps'
 import { STEPS_SAMPLE, STEPS_TOOL, STEPS_TOOL_SPEC, cycled, drawSteps, stepsOpenings, stepsResult, toolSteps } from './steps'
 import { CARDS_TRIAL, cardsLook } from './cards-trial'
 import type { TrialFeature, TrialShown, TrialView } from './trials'
-import { TRIAL_STATE, bandRun, checkedSpec, checkInRun, checkSummary, closeBand, deliverInRun, drawTrialBand, noTrial, pickInRun, pickNotes, readHead, readPicks, readTrialArgs, startRun, trialHead, trialList } from './trials'
+import { CLOSE, LAST, NOTE_WORD, NOTHING_TO_CLOSE, NO_BAND, TRIAL_SHAPE, TRIAL_STATE, afterLead, bandRun, checkedSpec, checkInRun, checkSummary, closeBand, closedNote, deliverInRun, keptNotes, lastRun, legendInRun, markInRun, moveInRun, noteInRun, noteProblem, selectInRun, noTrial, noteLead, noteReply, pickInRun, pickNotes, readHead, readNote, readPicks, readTrialArgs, reopenRun, startRun, tabInRun, trialHead, trialList } from './trials'
+import type { BandActions, BandCommand, BandPress, BandView } from './trial-band'
+import { BAND_KEYS, bandKey, drawTrialForm, missingTrial, stepRing } from './trial-band'
 import { NO_FLOW, closeWindow, continuesAt, endStep, handoffFlow, isStep, nextHandoffOnly, openWindow, stepTexts, toolInWindow, withFlow } from './turns'
 import { renderLine } from './render-log'
 import { drawDiagrams } from './mermaid'
@@ -80,7 +82,29 @@ const latexDir = atom({ plugin: 'prismantis', key: 'dir' } as const, '')
 const unfolded = atom({ plugin: 'prismantis', key: 'unfolded' } as const, [] as string[])
 
 const handoffRuns = atom({ plugin: 'prismantis', key: 'handoffRuns' } as const, {} as Record<string, RunMark>)
-const trialState = atom({ plugin: 'prismantis', key: 'trialState' } as const, TRIAL_STATE)
+const bandFocus = atom({ plugin: 'prismantis', key: 'bandFocus' } as const, null as TrialFocus)
+
+type RunPicks = Record<string, Record<string, number>>
+
+const trialState = atom({ plugin: 'prismantis', key: 'trialState' } as const, TRIAL_STATE, { shape: TRIAL_SHAPE })
+
+const trialPicks = atom({ plugin: 'prismantis', key: 'trialPicks' } as const, {} as RunPicks, { shape: TRIAL_SHAPE })
+
+const picksOf = (trials: TrialState): RunPicks => Object.fromEntries(trials.runs.map(r => [String(r.run), r.picks]))
+
+const syncPicks = async ($: EngineInterface): Promise<void> => {
+  for (;;) {
+    const fresh = picksOf(await read($, trialState))
+    if (JSON.stringify(fresh) === JSON.stringify(await read($, trialPicks))) return
+    await update($, trialPicks, () => fresh)
+  }
+}
+
+const changeTrials = async ($: EngineInterface, next: (trials: TrialState) => TrialState): Promise<TrialState> => {
+  const changed = await update($, trialState, next)
+  await syncPicks($)
+  return changed
+}
 const stepsStatus = atom({ plugin: 'prismantis', key: 'stepsStatus' } as const, {} as Record<string, Verdict>)
 
 const STATUSES_KEPT = 500
@@ -594,8 +618,8 @@ const CARDS = checkedSpec(CARDS_TRIAL)
 const trialsOf = ($: EngineInterface): TrialFeature[] => [{ ...CARDS, draw: (view: TrialView) => drawCardsTrial($, view) }]
 
 const drawTrial = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, shown: TrialShown<TrialFeature>, columns: number): Promise<RenderElement> => {
-  const kept = (await read($, trialState)).runs.find(r => r.run === shown.run)
-  const typed = kept ? { ok: true as const, picks: kept.picks } : readPicks(shown.feature, shown.words)
+  const kept = (await read($, trialPicks))[String(shown.run)]
+  const typed = kept ? { ok: true as const, picks: kept } : readPicks(shown.feature, shown.words)
   if (!typed.ok) return <el.Text color={style.theme.codeFlag} wrap="wrap">{`✗ ${typed.problem}`}</el.Text>
   const { picks } = typed
   return (
@@ -607,10 +631,45 @@ const drawTrial = async ($: EngineInterface, el: ReturnType<EngineInterface['ui'
   )
 }
 
+const TRIAL_PANE = 'prismantis-trial'
+
+const TRIAL_PANE_COLUMNS = 84
+
+const bandOf = async ($: EngineInterface) => {
+  const run = bandRun(await read($, trialState))
+  return { run, feature: trialsOf($).find(f => f.name === run?.feature) }
+}
+
+const openTrialPane = async ($: EngineInterface, feature: TrialFeature, run: TrialRun): Promise<boolean> => {
+  const opened = await $.ui.open({ id: TRIAL_PANE, title: `${feature.title} trial ${run.run}`, columns: TRIAL_PANE_COLUMNS }).catch((err: unknown) => ({ isPlaced: false as const, reason: reasonOf(err) }))
+  if (!opened.isPlaced) $.ui.toast(`Could not open the trial pane, so the trial stays in the band: ${opened.reason}`)
+  return opened.isPlaced
+}
+
+const closeTrialPane = ($: EngineInterface) => $.ui.close({ id: TRIAL_PANE })
+
+const seatPane = async ($: EngineInterface) => {
+  const { run, feature } = await bandOf($)
+  if (!run?.view.inPane || !feature) return
+  if (!(await openTrialPane($, feature, run))) await changeTrials($, state => moveInRun(state, run.run))
+}
+
+const movePlace = async ($: EngineInterface, feature: TrialFeature, run: TrialRun) => {
+  await changeTrials($, state => moveInRun(state, run.run))
+  if (run.view.inPane) return closeTrialPane($)
+  if (!(await openTrialPane($, feature, run))) await changeTrials($, state => moveInRun(state, run.run))
+}
+
+const leavePane = async ($: EngineInterface) => {
+  const { run } = await bandOf($)
+  if (run?.view.inPane) await closeTrialPane($)
+}
+
 const runTrial = async ($: EngineInterface, feature: TrialFeature, words: string[]): Promise<string> => {
   const typed = readTrialArgs(feature, words)
   if (!typed.ok) return `${typed.problem}\n\n${trialList(feature)}`
-  const started = await update($, trialState, state => startRun(state, feature, typed.picks, typed.to))
+  await leavePane($)
+  const started = await changeTrials($, state => startRun(state, feature, typed.picks, typed.to))
   if (started.band === null) throw new Error(`The ${feature.name} trial run was not started`)
   return trialHead(feature, started.band, typed.picks)
 }
@@ -619,20 +678,153 @@ const sendResults = async ($: EngineInterface, feature: TrialFeature, run: Trial
   const text = checkSummary(feature, run)
   if (run.to === null) return fillPrompt($, text)
   const delivery = await $.session.send({ to: { sessionId: run.to }, text }).catch((err: unknown) => ({ isDelivered: false as const, reason: reasonOf(err) }))
-  await update($, trialState, state => deliverInRun(state, run.run, delivery.isDelivered ? { delivered: true } : { delivered: false, reason: delivery.reason }))
+  await changeTrials($, state => deliverInRun(state, run.run, delivery.isDelivered ? { delivered: true } : { delivered: false, reason: delivery.reason }))
 }
 
-const trialBand = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style): Promise<RenderElement | null> => {
+const reopenTrial = async ($: EngineInterface, trials: readonly TrialFeature[]): Promise<string> => {
+  const last = lastRun(await read($, trialState))
+  if (!last) return `No trial run to bring back yet.\n${noTrial(trials, undefined)}`
+  const feature = trials.find(f => f.name === last.feature)
+  if (!feature) return `Trial run ${last.run} is a ${last.feature} trial, which is not offered now: its option is off, or the trial was removed.\n${noTrial(trials, undefined)}`
+  await leavePane($)
+  await changeTrials($, state => reopenRun(state, last.run))
+  await seatPane($)
+  return trialHead(feature, last.run, last.picks)
+}
+
+const closeTrial = async ($: EngineInterface): Promise<string> => {
   const run = bandRun(await read($, trialState))
-  const feature = trialsOf($).find(f => f.name === run?.feature)
-  if (!run || !feature) return null
-  return drawTrialBand(el, style, feature, run, {
-    button: (key, label, press, face) => <el.Button key={key} plain label={label} onPress={press}>{face}</el.Button>,
-    choose: (variable, n) => void update($, trialState, state => pickInRun(state, feature, run.run, variable, n)),
-    check: id => void update($, trialState, state => checkInRun(state, run.run, id)),
+  if (!run) return NOTHING_TO_CLOSE
+  await leavePane($)
+  await changeTrials($, closeBand)
+  return closedNote(run.run)
+}
+
+type Replaced = { isFilled: true } | { isFilled: false; refusal: string | undefined }
+
+const replacePrompt = ($: EngineInterface, text: string, bold: number): Promise<Replaced> =>
+  $.prompt.fill({ text, mode: 'replace', decorations: bold ? [{ start: 0, end: bold, bold: true }] : [] }).then(
+    filled => (filled.isFilled ? { isFilled: true as const } : { isFilled: false as const, refusal: filled.refusal }),
+    (err: unknown) => ({ isFilled: false as const, refusal: reasonOf(err) }),
+  )
+
+const refusalText = (replaced: Replaced): string => (replaced.isFilled || replaced.refusal === undefined ? '' : `: ${replaced.refusal}`)
+
+const fillNote = async ($: EngineInterface, feature: TrialFeature, target: string | null) => {
+  const lead = noteLead(target)
+  const draft = await $.prompt.read().then(
+    prompt => afterLead(feature, prompt.text),
+    (err: unknown) => {
+      $.ui.toast(`Could not read the prompt to put ${lead.trim()} in it: ${reasonOf(err)}`)
+      return undefined
+    },
+  )
+  if (draft === undefined) return
+  const replaced = await replacePrompt($, lead + draft, lead.trimEnd().length)
+  $.ui.toast(replaced.isFilled ? `Write after ${lead.trim()} in the prompt: Enter keeps it, -<n> instead of a text removes note n, erasing the command cancels` : `The prompt did not take ${lead.trim()}${refusalText(replaced)}`)
+}
+
+const refuseNote = async ($: EngineInterface, args: string, reason: string) => {
+  const typed = `/prismantis ${args}`
+  const replaced = await replacePrompt($, typed, 0)
+  const text = replaced.isFilled ? `✗ ${reason}; your text is back in the prompt` : `✗ ${reason}; the prompt did not take your text back${refusalText(replaced)}, so here it is:\n${typed}`
+  return { text, isTextDisplayOnly: true as const }
+}
+
+const trialNote = async ($: EngineInterface, args: string) => {
+  const { run, feature } = await bandOf($)
+  if (!run || !feature) return refuseNote($, args, NO_BAND)
+  const note = readNote(feature, args.slice(NOTE_WORD.length))
+  if (!note.ok) return refuseNote($, args, note.problem)
+  const problem = noteProblem(run, note.change)
+  if (problem !== undefined) return refuseNote($, args, problem)
+  const state = await changeTrials($, latest => noteInRun(latest, run.run, note.change))
+  const after = state.runs.find(r => r.run === run.run)!
+  return { text: noteReply(feature, note.change, keptNotes(after, note.change.target), run.run), isTextDisplayOnly: true as const }
+}
+
+const bandActions = ($: EngineInterface, feature: TrialFeature, run: TrialRun): BandActions => {
+  const change = (next: (state: TrialState) => TrialState) => void changeTrials($, next)
+  return {
+    choose: (variable, n) => change(state => pickInRun(state, feature, run.run, variable, n)),
+    mark: (id, mark) => change(state => markInRun(state, run.run, id, mark)),
+    cycle: id => change(state => checkInRun(state, run.run, id)),
+    edit: target => void fillNote($, feature, target),
+    note: () => void fillNote($, feature, null),
+    legend: () => change(state => legendInRun(state, run.run)),
+    select: variable => change(state => selectInRun(state, feature, run.run, variable)),
+    tab: tab => change(state => tabInRun(state, run.run, tab)),
+    pane: () => void movePlace($, feature, run),
     send: () => sendResults($, feature, run),
-    close: () => void update($, trialState, closeBand),
-  })
+  }
+}
+
+type Shown = { el: ReturnType<EngineInterface['ui']['resolve']>; style: Style; site: BandSite; columns: number; rows: number }
+
+const trialView = async ($: EngineInterface, shown: Shown, feature: TrialFeature, run: TrialRun): Promise<BandView> => {
+  const focus = await read($, bandFocus)
+  return { ...shown, feature, run, focus: focus?.site === shown.site ? focus.key : null, act: bandActions($, feature, run) }
+}
+
+const trialBand = async ($: EngineInterface, shown: Shown): Promise<RenderElement | null> => {
+  const { run, feature } = await bandOf($)
+  if (!run) return null
+  if (!feature) return missingTrial(shown.el, shown.style, run)
+  return drawTrialForm(await trialView($, shown, feature, run))
+}
+
+const trialPane = async ($: EngineInterface, shown: Shown): Promise<RenderElement> => {
+  const { run, feature } = await bandOf($)
+  if (!run || !feature) return <shown.el.Text color={shown.style.theme.diffRemoved} wrap="wrap">{`✗ ${NO_BAND}`}</shown.el.Text>
+  if (!run.view.inPane) return <shown.el.Text color={shown.style.theme.diffRemoved} wrap="wrap">{`✗ Trial run ${run.run} sits in the band, not in this pane: p (or ⇱ pane in the band) moves it here.`}</shown.el.Text>
+  return drawTrialForm(await trialView($, shown, feature, run))
+}
+
+const runBandCommand = async ($: EngineInterface, act: BandActions, run: TrialRun, command: BandCommand): Promise<void> => {
+  switch (command.do) {
+    case 'pass':
+    case 'move':
+      return
+    case 'refuse':
+      return $.ui.toast(command.why)
+    case 'choose':
+      return act.choose(command.variable, command.n)
+    case 'mark':
+      return act.mark(command.id, command.mark)
+    case 'edit':
+      return act.edit(command.target)
+    case 'select':
+      return act.select(command.variable)
+    case 'legend':
+      return act.legend()
+    case 'note':
+      return act.note()
+    case 'tab':
+      return act.tab(run.view.tab === 'looks' ? 'checks' : 'looks')
+    case 'pane':
+      return act.pane()
+    case 'send':
+      return act.send()
+  }
+}
+
+const moveRing = async ($: EngineInterface, requestId: string, target: string | undefined) => {
+  if (target === undefined) return
+  const moved = await $.ui.focus({ requestId, key: target }).catch((err: unknown) => ({ deny: reasonOf(err) }))
+  if (moved.deny !== undefined) $.ui.toast(`Could not move the ring: ${moved.deny}`)
+}
+
+const trialKey = async ($: EngineInterface, site: BandSite, press: BandPress & { plugin?: string | undefined; requestId: string }): Promise<boolean> => {
+  if (press.plugin !== 'prismantis') return false
+  const { run, feature } = await bandOf($)
+  if (!run || !feature) return false
+  const focus = await read($, bandFocus)
+  const at = focus?.site === site ? focus.key : ''
+  const command = bandKey(feature, at, press)
+  if (command.do === 'pass') return false
+  if (command.do === 'move') void moveRing($, press.requestId, stepRing(feature, run.picks, at, command.by, run.view.tab))
+  else void runBandCommand($, bandActions($, feature, run), run, command)
+  return true
 }
 
 type ToolUse = { tool: string; tool_use_id: string; input: unknown }
@@ -1348,7 +1540,7 @@ export const register: Register = (on, options) => {
   })
 
   on('session.start', async ($, e, next) => {
-    await update($, trialState, closeBand)
+    await seatPane($)
     terminal = await probe($, style, probes)
     void latexEngine($, latex)
     if (style.handoff) await registerTool($, handoffToolSpec(style), HANDOFF_TOOL, 'cards')
@@ -1365,16 +1557,44 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'prismantis' }, async ($, e, next) => {
     const [sub, what, ...words] = e.args.trim().split(/\s+/)
+    if (sub === NOTE_WORD) return trialNote($, e.args.trim())
     if (sub !== 'try') return next(e)
     const trials = trialsOf($)
+    if (what === LAST) return { text: await reopenTrial($, trials) }
+    if (what === CLOSE) return { text: await closeTrial($) }
     const feature = trials.find(f => f.name === what)
-    return { text: feature ? await runTrial($, feature, words) : noTrial(trials) }
+    return { text: feature ? await runTrial($, feature, words) : noTrial(trials, lastRun(await read($, trialState))) }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.plugin !== 'prismantis' || e.props.hasSurvey) return next(e)
-    return (await trialBand($, $.ui.resolve(e), style)) ?? next(e)
+    return (await trialBand($, { el: $.ui.resolve(e), style, site: 'band', columns: e.props.bodyColumns, rows: e.props.maxRows })) ?? next(e)
   })
+
+  on('ui.render', { component: 'Pane', requestId: TRIAL_PANE }, async ($, e) => trialPane($, { el: $.ui.resolve(e), style, site: 'pane', columns: e.props.bodyColumns, rows: e.props.scroll.bodyRows }))
+
+  on('ui.close', { id: TRIAL_PANE }, async ($, e, next) => {
+    const done = await next(e)
+    const { run } = await bandOf($)
+    if (e.origin.kind === 'person' && run?.view.inPane) await changeTrials($, state => moveInRun(state, run.run))
+    return done
+  })
+
+  on('ui.focus', { component: 'AbovePrompt', plugin: '*' }, async ($, e, next) => {
+    const done = await next(e)
+    if (done.deny === undefined) await update($, bandFocus, () => (e.plugin === 'prismantis' && e.element !== undefined ? { site: 'band', key: e.element } : null))
+    return done
+  })
+
+  on('ui.focus', { component: 'Pane', requestId: TRIAL_PANE }, async ($, e, next) => {
+    const done = await next(e)
+    if (done.deny === undefined) await update($, bandFocus, () => (e.element === undefined ? null : { site: 'pane', key: e.element }))
+    return done
+  })
+
+  on('ui.key', { component: 'AbovePrompt', key: BAND_KEYS }, async ($, e, next) => ((await trialKey($, 'band', e)) ? {} : next(e)))
+
+  on('ui.key', { component: 'Pane', requestId: TRIAL_PANE, key: BAND_KEYS }, async ($, e, next) => ((await trialKey($, 'pane', e)) ? {} : next(e)))
 
   on('ui.render', { component: 'CommandOutput' }, async ($, e, next) => {
     const head = e.props.command === 'prismantis' && !e.props.isErrored ? e.props.text.trim() : ''

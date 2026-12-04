@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { TrialSpec } from '../hooks/trials'
 import { CARDS_TRIAL, cardsLook } from '../hooks/cards-trial'
-import { CLOSE_KEY, SEND_KEY, TRIAL_STATE, bandRun, checkInRun, checkSummary, checkedSpec, chosenOption, closeBand, deliverInRun, noTrial, pickInRun, readHead, readPicks, readTrialArgs, sendLabel, startRun, switchPick, trialHead, trialList } from '../hooks/trials'
+import { SEND_KEY, TRIAL_STATE, bandRun, checkInRun, checkKey, checkSummary, checkedSpec, chosenOption, closeBand, deliverInRun, lastRun, noTrial, optionKey, pickInRun, readHead, readPicks, readTrialArgs, reopenRun, sendLabel, startRun, switchPick, tabKey, trialHead, trialList } from '../hooks/trials'
 
 const SPEC: TrialSpec = {
   name: 'cards',
@@ -61,18 +61,25 @@ test('a click switches one variable, keeps the others, and option 1 drops out as
   expect(() => switchPick(SPEC, {}, 'mark', 4)).toThrow('mark4 is not an option of the cards trial')
 })
 
-test('each run gets the next number and the band; clicks change only the band run; close takes the band away', () => {
+const FRESH = { checks: {}, comments: {}, note: [], chosen: [], view: { legend: false, tab: 'looks', inPane: false }, delivery: null }
+
+test('each run gets the next number and the band; clicks change only the band run; close takes the band away and last brings it back', () => {
   const one = startRun(TRIAL_STATE, SPEC, { edge: 2 }, null)
-  expect(bandRun(one)).toEqual({ run: 1, feature: 'cards', picks: { edge: 2 }, checks: {}, to: null, delivery: null })
+  expect(bandRun(one)).toEqual({ run: 1, feature: 'cards', picks: { edge: 2 }, to: null, ...FRESH })
   const two = startRun(one, SPEC, {}, ID)
   expect(two.band).toBe(2)
   const clicked = pickInRun(two, SPEC, 2, 'mark', 2)
   expect(clicked.runs).toEqual([
-    { run: 1, feature: 'cards', picks: { edge: 2 }, checks: {}, to: null, delivery: null },
-    { run: 2, feature: 'cards', picks: { mark: 2 }, checks: {}, to: ID, delivery: null },
+    { run: 1, feature: 'cards', picks: { edge: 2 }, to: null, ...FRESH },
+    { run: 2, feature: 'cards', picks: { mark: 2 }, to: ID, ...FRESH },
   ])
   const closed = closeBand(clicked)
   expect(bandRun(closed)).toBeUndefined()
+  expect(lastRun(closed)?.run).toBe(2)
+  expect(bandRun(reopenRun(closed, 2))).toEqual(bandRun(clicked))
+  expect(() => reopenRun(closed, 7)).toThrow('Trial run 7 is no longer kept')
+  expect(() => pickInRun(closed, SPEC, 7, 'mark', 2)).toThrow('Trial run 7 is no longer kept')
+  expect(lastRun(TRIAL_STATE)).toBeUndefined()
   expect(startRun(closed, SPEC, {}, null).band).toBe(3)
 })
 
@@ -94,26 +101,38 @@ test('a spec is refused for a variable name that is not letters only, a doubled 
   expect(() => checkedSpec({ ...SPEC, variables: [edge!, { ...mark!, name: 'edge' }] })).toThrow('The cards trial has two variables named edge')
   expect(() => checkedSpec({ ...SPEC, variables: [{ ...edge!, options: [] }] })).toThrow('The cards trial\'s variable edge has no options')
   expect(() => checkedSpec({ ...SPEC, checks: [...SPEC.checks, { id: '1', text: 'again' }] })).toThrow('The cards trial has two checks with id 1')
+  expect(() => checkedSpec({ ...SPEC, checks: [{ id: '1.2', text: 'dotted' }] })).toThrow('check id 1.2 is not letters, digits, - or _ only')
+  expect(() => checkedSpec({ ...SPEC, name: 'last' })).toThrow('A trial cannot be named last')
+  expect(() => checkedSpec({ ...SPEC, name: 'close' })).toThrow('A trial cannot be named close')
+  expect(() => checkedSpec({ ...SPEC, checks: [{ id: 'mark', text: 'clash' }] })).toThrow("The cards trial's check id mark is also a variable name")
 })
 
 test('the list names every variable and option, option 1 marked as the baseline', () => {
   const list = trialList(SPEC)
   for (const word of ['edge1', 'edge2', 'mark1', 'mark2', 'mark3']) expect(list).toContain(`\`/prismantis try cards ${word}\``)
   expect(list).toContain('`/prismantis try cards edge1` round corners (baseline)')
-  expect(list).toContain('The band also lists 2 checks')
+  expect(list).toContain('The band also lists 2 checks. Each takes one mark: ✓ works as the check says, ✗ does not work, ~ likely works, not sure, ◐ works in part, ? the point of the check is unclear, – could not assess it properly; ○ is not marked yet.')
+  expect(list).toContain('A ✎ on any row, a variable or a check (or e on the ring), puts `/prismantis note <variable or check id> ` in the prompt: write after it, and Enter keeps it as that row\'s comment; `/prismantis note <text>` keeps a note on the whole run (n). Notes add up: each one is kept with a number, and `-<n>` instead of a text removes note n of that row or of the run. Nothing of it goes to Claude.')
+  expect(list).toContain('The band ends when another trial starts or with `/prismantis try close`; `/prismantis try last` brings it back.')
   expect(list).toContain('- 2 the marker shows')
-  expect(noTrial([SPEC])).toBe('Open trials: /prismantis try cards')
-  expect(noTrial([])).toBe('No trial is open right now.')
+  expect(noTrial([SPEC], undefined)).toBe('Open trials: /prismantis try cards')
+  expect(noTrial([], undefined)).toBe('No trial is open right now.')
+  expect(noTrial([SPEC], bandRun(startRun(startRun(TRIAL_STATE, SPEC, {}, null), SPEC, {}, null)))).toBe('Open trials: /prismantis try cards\n`/prismantis try last` brings back the band of trial run 2 (cards).')
 })
 
-test('a check cycles ○ → ✓ → ✗ → ○ in its own run, and the summary names the run, its picks and every mark on one line', () => {
+test('a cycled check goes ○ → ✓ → ✗ → ~ → ◐ → ? → – → ○ in its own run, and the summary names the run, its picks and every mark on one line', () => {
   const two = startRun(startRun(TRIAL_STATE, SPEC, {}, null), SPEC, { mark: 3 }, null)
   const once = checkInRun(two, 2, '1')
   expect(once.runs.map(r => r.checks)).toEqual([{}, { '1': 'passed' }])
-  expect(checkSummary(SPEC, once.runs[1]!)).toBe('Sample cards trial 2: mark3, checks: 1 ✓ 2 ○')
-  const twice = checkInRun(once, 2, '1')
-  expect(checkSummary(SPEC, twice.runs[1]!)).toBe('Sample cards trial 2: mark3, checks: 1 ✗ 2 ○')
-  expect(checkInRun(twice, 2, '1').runs[1]!.checks).toEqual({})
+  expect(checkSummary(SPEC, once.runs[1]!)).toBe('Sample cards trial 2: mark3, picks: edge1 round ?, mark3 none ?, checks: 1 ✓ 2 ○')
+  const seen: string[] = []
+  let state = two
+  for (let i = 0; i < 7; i++) {
+    state = checkInRun(state, 2, '1')
+    seen.push(checkSummary(SPEC, state.runs[1]!).split('checks: ')[1]!)
+  }
+  expect(seen).toEqual(['1 ✓ 2 ○', '1 ✗ 2 ○', '1 ~ 2 ○', '1 ◐ 2 ○', '1 ? 2 ○', '1 – 2 ○', '1 ○ 2 ○'])
+  expect(state.runs[1]!.checks).toEqual({})
 })
 
 test('the cards trial offers placeStyle and stepsTitle, the manifest default first, and reads a pick back as the look', () => {
@@ -150,16 +169,19 @@ test('/prismantis try lists the cards trial; with it open, the band switches the
   expect(await shown.find({ type: 'Text', text: /^Shell #2$/ })).toMatchObject({ props: { underline: true } })
   expect(await shown.find({ type: 'Text', text: /^Claude Command$/ })).toBeTruthy()
   const band = await $.ui.mount(BAND)
-  for (const text of [/^Card looks trial 1$/, /^placeStyle$/, /^stepsTitle$/, /^checks$/, /^send results$/, /^ 6 \/prismantis try alone lists the open trials$/]) expect(await band.find({ type: 'Text', text })).toBeTruthy()
-  await band.press({ key: 'trial.placeStyle.2' })
+  for (const text of [/^Card looks trial 1$/, /^placeStyle$/, /^stepsTitle$/, /^ checks 0\/8 $/, /^send results$/]) expect(await band.find({ type: 'Text', text })).toBeTruthy()
+  await band.press({ key: optionKey('placeStyle', 2) })
   expect(await shown.find({ type: 'Text', text: /^ Shell #2 $/ })).toBeTruthy()
-  await band.press({ key: 'trial.check.1' })
-  await band.press({ key: 'trial.check.3' })
-  await band.press({ key: 'trial.check.3' })
+  await band.press({ key: tabKey('checks') })
+  expect(await band.find({ type: 'Text', text: /^6 \/prismantis try alone lists the open trials$/ })).toBeTruthy()
+  await band.press({ key: checkKey('1') })
+  await band.press({ key: checkKey('3') })
+  await band.press({ key: checkKey('3') })
   await band.press({ key: SEND_KEY })
-  expect(filled).toEqual(['Card looks trial 1: placeStyle2, checks: 1 ✓ 2 ○ 3 ✗ 4 ○ 5 ○ 6 ○'])
-  await band.press({ key: CLOSE_KEY })
+  expect(filled).toEqual(['Card looks trial 1: placeStyle2, picks: placeStyle2 chip ?, stepsTitle1 strip ?, checks: 1 ✓ 2 ○ 3 ✗ 4 ○ 5 ○ 6 ○ 7 ○ 8 ○'])
+  expect((await $.command.run({ command: 'prismantis', args: 'try close', ...RUN })).text).toBe('Trial band of run 1 ended: `/prismantis try last` brings it back.')
   expect(await band.find({ type: 'Text', text: /Card looks/ })).toBeUndefined()
+  expect((await $.command.run({ command: 'prismantis', args: 'try close', ...RUN })).text).toBe('No trial band is open: `/prismantis try last` brings the last one back.')
   await band.unmount()
   await shown.unmount()
 })
@@ -179,11 +201,13 @@ test('with to, send results goes to that session as the same one line and the ba
   expect((await $.command.run({ command: 'prismantis', args: `try cards to ${ID} stepsTitle3`, ...RUN })).text).toBe('Card looks trial 1: stepsTitle3')
   const band = await $.ui.mount(BAND)
   expect(await band.find({ type: 'Text', text: /^send to c26c3173$/ })).toBeTruthy()
-  await band.press({ key: 'trial.check.2' })
+  await band.press({ key: tabKey('checks') })
+  await band.press({ key: checkKey('2') })
   await band.press({ key: SEND_KEY })
-  expect(sends).toEqual([{ to: ID, text: 'Card looks trial 1: stepsTitle3, checks: 1 ○ 2 ✓ 3 ○ 4 ○ 5 ○ 6 ○' }])
+  expect(sends).toEqual([{ to: ID, text: 'Card looks trial 1: stepsTitle3, picks: placeStyle1 underline ?, stepsTitle3 rule ?, checks: 1 ○ 2 ✓ 3 ○ 4 ○ 5 ○ 6 ○ 7 ○ 8 ○' }])
   expect(await band.find({ type: 'Text', text: /^sent$/ })).toBeTruthy()
-  await band.press({ key: 'trial.placeStyle.3' })
+  await band.press({ key: tabKey('looks') })
+  await band.press({ key: optionKey('placeStyle', 3) })
   expect(await band.find({ type: 'Text', text: /^sent$/ })).toBeUndefined()
   expect(await band.find({ type: 'Text', text: /^send to c26c3173$/ })).toBeTruthy()
   answer = { isDelivered: false, reason: 'the recipient is gone' }

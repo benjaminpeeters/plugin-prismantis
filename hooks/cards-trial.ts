@@ -32,6 +32,8 @@ export const CARDS_TRIAL: TrialSpec<CardsVariable> = {
     { id: '4', text: 'a click on a command in the ≡ list jumps to its card' },
     { id: '5', text: 'the ○ under a step number cycles ✓ ✗ ○ on a real steps call' },
     { id: '6', text: '/prismantis try alone lists the open trials' },
+    { id: '7', text: 'a hand-off command longer than the card wraps inside the card' },
+    { id: '8', text: "a card's details button opens and closes its details" },
   ],
 }
 

@@ -4,7 +4,7 @@ import type { Verdict } from '../types'
 import type { CardEntry, CardTools, Line, Painted } from './cards'
 import { FRAME, GAPS, accentOf, badgeWidthOf, buttonsWidth, drawEntry, paintPlaces, runnable, textRoom } from './cards'
 import type { CardKind, Opened, Opening, Places, TerminalWhere, Where } from './places'
-import { CARD_KINDS, HERE, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf } from './places'
+import { CARD_KINDS, HERE, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf, withEntry } from './places'
 import { headingColor, inkOn, softBand, width } from './render'
 import type { Style } from './theme'
 
@@ -219,11 +219,7 @@ export type StepTools = CardTools & { status: StatusButton; statuses: Readonly<R
 
 export const nextStatus = (status: Verdict | undefined): Verdict | undefined => (status === undefined ? 'passed' : status === 'passed' ? 'failed' : undefined)
 
-export const cycled = (record: Readonly<Record<string, Verdict>>, key: string): Record<string, Verdict> => {
-  const next = nextStatus(record[key])
-  const others = Object.entries(record).filter(([k]) => k !== key)
-  return Object.fromEntries(next ? [...others, [key, next] as const] : others)
-}
+export const cycled = (record: Readonly<Record<string, Verdict>>, key: string): Record<string, Verdict> => withEntry(record, key, nextStatus(record[key]))
 
 export const STATUS_GLYPH = { none: '○', passed: '✓', failed: '✗' } as const
 

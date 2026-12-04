@@ -1,9 +1,7 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 
-import type { TrialDelivery, TrialRun, TrialState } from '../types'
-import { accentOf } from './cards'
-import { inkOn } from './render'
-import { STATUS_GLYPH, cycled, statusFace } from './steps'
+import type { TrialDelivery, TrialMark, TrialRun, TrialRunView, TrialState, TrialTab } from '../types'
+import { withEntry } from './places'
 import type { Style } from './theme'
 
 export type TrialOption = { short: string; say: string }
@@ -22,13 +20,42 @@ export type TrialFeature = TrialSpec & { draw: (view: TrialView) => Promise<Rend
 
 export const TRIAL_STATE: TrialState = { runs: [], band: null }
 
+export const TRIAL_SHAPE = 'trialState-8'
+
+export const LAST = 'last'
+
+export const CLOSE = 'close'
+
 const RUNS_KEPT = 20
 
 const TOKEN = /^([a-zA-Z]+)(\d+)$/
 
 const BASELINE = 1
 
-const variableOf = <V extends string>(feature: TrialSpec<V>, variable: string): TrialVariable<V> => {
+export type MarkSpec = { mark: TrialMark; glyph: string; word: string; say: string }
+
+export const MARKS: readonly MarkSpec[] = [
+  { mark: 'passed', glyph: '✓', word: 'works', say: 'works as the check says' },
+  { mark: 'failed', glyph: '✗', word: 'fails', say: 'does not work' },
+  { mark: 'likely', glyph: '~', word: 'likely', say: 'likely works, not sure' },
+  { mark: 'partly', glyph: '◐', word: 'partly', say: 'works in part' },
+  { mark: 'unclear', glyph: '?', word: 'unclear', say: 'the point of the check is unclear' },
+  { mark: 'unassessed', glyph: '–', word: 'cannot tell', say: 'could not assess it properly' },
+]
+
+export const UNMARKED = '○'
+
+const markOf = (mark: TrialMark): MarkSpec => {
+  const found = MARKS.find(m => m.mark === mark)
+  if (!found) throw new Error(`${mark} is not a trial mark: marks are ${MARKS.map(m => m.mark).join(', ')}`)
+  return found
+}
+
+export const markGlyph = (mark: TrialMark | undefined): string => (mark === undefined ? UNMARKED : markOf(mark).glyph)
+
+const markLegend = (): string => MARKS.map(m => `${m.glyph} ${m.say}`).join(', ')
+
+export const variableOf = <V extends string>(feature: TrialSpec<V>, variable: string): TrialVariable<V> => {
   const found = feature.variables.find(v => v.name === variable)
   if (!found) throw new Error(`${variable} is not a variable of the ${feature.name} trial: it has ${feature.variables.map(v => v.name).join(', ')}`)
   return found
@@ -88,42 +115,145 @@ export const readTrialArgs = (feature: TrialSpec, words: readonly string[]): Tri
 
 export const switchPick = (feature: TrialSpec, picks: Picks, variable: string, n: number): Picks => {
   chosenOption(feature, { [variable]: n }, variable)
-  const rest = Object.fromEntries(Object.entries(picks).filter(([name]) => name !== variable))
-  return n === BASELINE ? rest : { ...rest, [variable]: n }
+  return withEntry(picks, variable, n === BASELINE ? undefined : n)
 }
 
 export const startRun = (state: TrialState, feature: TrialSpec, picks: Picks, to: string | null): TrialState => {
   const run = Math.max(0, ...state.runs.map(r => r.run)) + 1
-  return { runs: [...state.runs, { run, feature: feature.name, picks: { ...picks }, checks: {}, to, delivery: null }].slice(-RUNS_KEPT), band: run }
+  const fresh: TrialRun = { run, feature: feature.name, picks: { ...picks }, checks: {}, comments: {}, note: [], chosen: [], view: { legend: false, tab: 'looks', inPane: false }, to, delivery: null }
+  return { runs: [...state.runs, fresh].slice(-RUNS_KEPT), band: run }
 }
 
-export const pickInRun = (state: TrialState, feature: TrialSpec, run: number, variable: string, n: number): TrialState => ({
-  ...state,
-  runs: state.runs.map(r => (r.run === run ? { ...r, picks: switchPick(feature, r.picks, variable, n), delivery: null } : r)),
-})
+const keptRun = (state: TrialState, run: number): TrialRun => {
+  const found = state.runs.find(r => r.run === run)
+  if (!found) throw new Error(`Trial run ${run} is no longer kept: only the last ${RUNS_KEPT} runs are`)
+  return found
+}
 
-export const checkInRun = (state: TrialState, run: number, id: string): TrialState => ({
-  ...state,
-  runs: state.runs.map(r => (r.run === run ? { ...r, checks: cycled(r.checks, id), delivery: null } : r)),
-})
+const inRun = (state: TrialState, run: number, change: (r: TrialRun) => TrialRun): TrialState => {
+  const kept = keptRun(state, run)
+  return { ...state, runs: state.runs.map(r => (r === kept ? change(r) : r)) }
+}
 
-export const deliverInRun = (state: TrialState, run: number, delivery: TrialDelivery): TrialState => ({
-  ...state,
-  runs: state.runs.map(r => (r.run === run ? { ...r, delivery } : r)),
-})
+const editRun = (state: TrialState, run: number, change: (r: TrialRun) => TrialRun): TrialState => inRun(state, run, r => ({ ...change(r), delivery: null }))
+
+const viewRun = (state: TrialState, run: number, change: (view: TrialRunView) => TrialRunView): TrialState => inRun(state, run, r => ({ ...r, view: change(r.view) }))
+
+const keepsChoice = (feature: TrialSpec, r: TrialRun, variable: string, n: number): boolean => chosenOption(feature, r.picks, variable) === n
+
+export const pickInRun = (state: TrialState, feature: TrialSpec, run: number, variable: string, n: number): TrialState =>
+  editRun(state, run, r => ({ ...r, picks: switchPick(feature, r.picks, variable, n), chosen: keepsChoice(feature, r, variable, n) ? r.chosen : r.chosen.filter(name => name !== variable) }))
+
+export const selectInRun = (state: TrialState, feature: TrialSpec, run: number, variable: string): TrialState => {
+  const name = variableOf(feature, variable).name
+  return editRun(state, run, r => ({ ...r, chosen: r.chosen.includes(name) ? r.chosen.filter(n => n !== name) : [...r.chosen, name] }))
+}
+
+export const isChosen = (run: TrialRun, variable: string): boolean => run.chosen.includes(variable)
+
+export const rowsChosen = (feature: TrialSpec, run: TrialRun): string => `rows chosen ${feature.variables.filter(v => isChosen(run, v.name)).length}/${feature.variables.length}`
+
+const CHOSEN = '✓'
+
+const OPEN = '?'
+
+export const picksLine = (feature: TrialSpec, run: TrialRun): string =>
+  feature.variables
+    .map(v => {
+      const n = chosenOption(feature, run.picks, v.name)
+      return `${v.name}${n} ${v.options[n - 1]!.short} ${isChosen(run, v.name) ? CHOSEN : OPEN}`
+    })
+    .join(', ')
+
+const nextMark = (mark: TrialMark | undefined): TrialMark | undefined => MARKS[mark === undefined ? 0 : MARKS.indexOf(markOf(mark)) + 1]?.mark
+
+export const checkInRun = (state: TrialState, run: number, id: string): TrialState =>
+  editRun(state, run, r => ({ ...r, checks: withEntry(r.checks, id, nextMark(r.checks[id])) }))
+
+export const markInRun = (state: TrialState, run: number, id: string, mark: TrialMark): TrialState =>
+  editRun(state, run, r => ({ ...r, checks: withEntry(r.checks, id, r.checks[id] === mark ? undefined : markOf(mark).mark) }))
+
+export type NoteChange = { kind: 'add'; target: string | null; text: string } | { kind: 'remove'; target: string | null; n: number }
+
+export const notesOf = (r: TrialRun, target: string | null): readonly string[] => (target === null ? r.note : (r.comments[target] ?? []))
+
+const withNotes = (r: TrialRun, target: string | null, notes: string[]): TrialRun => {
+  if (target === null) return { ...r, note: notes }
+  return { ...r, comments: withEntry(r.comments, target, notes.length ? notes : undefined) }
+}
+
+export const noteInRun = (state: TrialState, run: number, change: NoteChange): TrialState =>
+  editRun(state, run, r => {
+    const notes = notesOf(r, change.target)
+    if (change.kind === 'add') return withNotes(r, change.target, [...notes, change.text])
+    const problem = noteProblem(r, change)
+    if (problem !== undefined) throw new Error(problem)
+    return withNotes(r, change.target, notes.filter((_, i) => i !== change.n - 1))
+  })
+
+export const moveInRun = (state: TrialState, run: number): TrialState => viewRun(state, run, view => ({ ...view, inPane: !view.inPane }))
+
+export const legendInRun = (state: TrialState, run: number): TrialState => viewRun(state, run, view => ({ ...view, legend: !view.legend }))
+
+export const tabInRun = (state: TrialState, run: number, tab: TrialTab): TrialState => viewRun(state, run, view => ({ ...view, tab }))
+
+export const deliverInRun = (state: TrialState, run: number, delivery: TrialDelivery): TrialState => inRun(state, run, r => ({ ...r, delivery }))
+
+export const lastRun = (state: TrialState): TrialRun | undefined => state.runs.at(-1)
+
+export const reopenRun = (state: TrialState, run: number): TrialState => {
+  keptRun(state, run)
+  return { ...state, band: run }
+}
 
 export const sendLabel = (run: TrialRun): string => (run.to === null ? 'send results' : `send to ${run.to.slice(0, 8)}`)
 
-export const checkSummary = (feature: TrialSpec, run: TrialRun): string =>
-  `${trialHead(feature, run.run, run.picks)}, checks: ${feature.checks.map(c => `${c.id} ${STATUS_GLYPH[run.checks[c.id] ?? 'none']}`).join(' ')}`
+const quoted = (notes: readonly string[]): string => notes.map(n => JSON.stringify(n)).join(' ')
 
-const optionKey = (variable: string, n: number): string => `trial.${variable}.${n}`
+export const noteTargets = (feature: TrialSpec): string[] => [...feature.variables.map(v => v.name), ...feature.checks.map(c => c.id)]
 
-const checkKey = (id: string): string => `trial.check.${id}`
+export const checkSummary = (feature: TrialSpec, run: TrialRun): string => {
+  const commented = noteTargets(feature).filter(t => run.comments[t] !== undefined)
+  return [
+    `${trialHead(feature, run.run, run.picks)}, picks: ${picksLine(feature, run)}, checks: ${feature.checks.map(c => `${c.id} ${markGlyph(run.checks[c.id])}`).join(' ')}`,
+    ...(commented.length ? [`comments: ${commented.map(t => `${t} ${quoted(run.comments[t]!)}`).join(' ')}`] : []),
+    ...(run.note.length ? [`note: ${quoted(run.note)}`] : []),
+  ].join(', ')
+}
+
+const ROW_KEYS = { opt: 'variable', vedit: 'variable', choose: 'variable', check: 'check', cedit: 'check' } as const
+
+type RowKind = keyof typeof ROW_KEYS
+
+const rowKey = (kind: RowKind, ...parts: readonly (string | number)[]): string => `trial.${kind}.${parts.join('.')}`
+
+export const optionKey = (variable: string, n: number): string => rowKey('opt', variable, n)
+
+export const checkKey = (id: string): string => rowKey('check', id)
+
+export const checkEditKey = (id: string): string => rowKey('cedit', id)
+
+export const variableEditKey = (variable: string): string => rowKey('vedit', variable)
+
+export const selectKey = (variable: string): string => rowKey('choose', variable)
+
+export type BandRow = { variable: string } | { check: string }
+
+const ROW_KEY = new RegExp(`^trial\\.(${Object.keys(ROW_KEYS).join('|')})\\.([^.]+)`)
+
+export const rowOf = (key: string): BandRow | null => {
+  const match = ROW_KEY.exec(key)
+  if (!match) return null
+  return ROW_KEYS[match[1] as RowKind] === 'variable' ? { variable: match[2]! } : { check: match[2]! }
+}
+
+export const LEGEND_KEY = 'trial.legend'
+
+export const tabKey = (tab: TrialTab): string => `trial.tab.${tab}`
+
+export const MOVE_KEY = 'trial.move'
 
 export const SEND_KEY = 'trial.send'
-
-export const CLOSE_KEY = 'trial.close'
 
 export const closeBand = (state: TrialState): TrialState => ({ ...state, band: null })
 
@@ -133,9 +263,12 @@ const HEAD = /^(?:prismantis: )?(.+) trial (\d+): (.*)$/
 
 const VARIABLE_NAME = /^[a-zA-Z]+$/
 
+const CHECK_ID = /^[a-zA-Z0-9_-]+$/
+
 const doubled = (names: readonly string[]): string | undefined => names.find((name, i) => names.indexOf(name) !== i)
 
 export const checkedSpec = <T extends TrialSpec>(feature: T): T => {
+  if (feature.name === LAST || feature.name === CLOSE) throw new Error(`A trial cannot be named ${feature.name}: \`/prismantis try ${LAST}\` and \`/prismantis try ${CLOSE}\` are taken`)
   const bad = feature.variables.find(v => !VARIABLE_NAME.test(v.name))
   if (bad) throw new Error(`The ${feature.name} trial's variable ${bad.name} is not letters only, so \`${bad.name}2\` could not be read back`)
   if (!feature.variables.length) throw new Error(`The ${feature.name} trial has no variables`)
@@ -143,6 +276,10 @@ export const checkedSpec = <T extends TrialSpec>(feature: T): T => {
   if (twice !== undefined) throw new Error(`The ${feature.name} trial has two variables named ${twice}`)
   const empty = feature.variables.find(v => !v.options.length)
   if (empty) throw new Error(`The ${feature.name} trial's variable ${empty.name} has no options`)
+  const odd = feature.checks.find(c => !CHECK_ID.test(c.id))
+  if (odd) throw new Error(`The ${feature.name} trial's check id ${odd.id} is not letters, digits, - or _ only, so the band could not key it`)
+  const clash = feature.checks.find(c => feature.variables.some(v => v.name === c.id))
+  if (clash) throw new Error(`The ${feature.name} trial's check id ${clash.id} is also a variable name, so \`/prismantis note ${clash.id}\` could mean either`)
   const check = doubled(feature.checks.map(c => c.id))
   if (check !== undefined) throw new Error(`The ${feature.name} trial has two checks with id ${check}`)
   return feature
@@ -164,18 +301,33 @@ export const readHead = <T extends TrialSpec>(features: readonly T[], text: stri
 
 export const trialCommand = (feature: TrialSpec): string => `/prismantis try ${feature.name}`
 
-export const noTrial = (features: readonly TrialSpec[]): string =>
-  features.length ? `Open trials: ${features.map(trialCommand).join(', ')}` : 'No trial is open right now.'
+const lastLine = (run: TrialRun): string => `\`/prismantis try ${LAST}\` brings back the band of trial run ${run.run} (${run.feature}).`
+
+export const noTrial = (features: readonly TrialSpec[], last: TrialRun | undefined): string =>
+  [features.length ? `Open trials: ${features.map(trialCommand).join(', ')}` : 'No trial is open right now.', ...(last ? [lastLine(last)] : [])].join('\n')
+
+export const closedNote = (run: number): string => `Trial band of run ${run} ended: \`/prismantis try ${LAST}\` brings it back.`
+
+export const NO_BAND = `No trial band is open: \`/prismantis try ${LAST}\` brings the last one back`
+
+export const NOTHING_TO_CLOSE = `${NO_BAND}.`
+
+const checksText = (feature: TrialSpec): string[] =>
+  feature.checks.length
+    ? [
+        '',
+        `The band also lists ${feature.checks.length} checks. Each takes one mark: ${markLegend()}; ○ is not marked yet. A ✎ on any row, a variable or a check (or e on the ring), puts \`${noteLead('<variable or check id>')}\` in the prompt: write after it, and Enter keeps it as that row's comment; \`${noteLead(null)}<text>\` keeps a note on the whole run (n). Notes add up: each one is kept with a number, and \`-<n>\` instead of a text removes note n of that row or of the run. Nothing of it goes to Claude. Send results puts the run, its picks, every mark and the comments in the prompt on one line. With \`${TO} <session id>\` among the words, the button sends that line to that session instead.`,
+        ...feature.checks.map(c => `- ${c.id} ${c.text}`),
+      ]
+    : []
 
 export const trialList = (feature: TrialSpec): string => {
   const command = trialCommand(feature)
   return [
-    `${feature.title}, one variable at a time. \`${command}\` draws the baseline, option 1 of every variable, and opens a band above the prompt with a row of buttons per variable: a click switches that variable and redraws the trial in place (fullscreen). The typed form works too, options combined: \`${command} ${feature.variables.map(v => `${v.name}2`).join(' ')}\`.`,
+    `${feature.title}, one variable at a time. \`${command}\` draws the baseline, option 1 of every variable, and opens a band above the prompt with a row of buttons per variable: a click switches that variable and redraws the trial in place (fullscreen). The typed form works too, options combined: \`${command} ${feature.variables.map(v => `${v.name}2`).join(' ')}\`. Once ctrl+x tab puts the keys on the band, j and k move from row to row, a digit picks in the row the ring is on, x chooses that row's option, s sends, ? shows the legend. The band ends when another trial starts or with \`/prismantis try ${CLOSE}\`; \`/prismantis try ${LAST}\` brings it back.`,
     '',
     ...feature.variables.flatMap(v => [`- ${v.name}: ${v.what}`, ...v.options.map((o, n) => `  - \`${command} ${v.name}${n + 1}\` ${o.say}${n ? '' : ' (baseline)'}`)]),
-    ...(feature.checks.length
-      ? ['', `The band also lists ${feature.checks.length} checks: a click on a check cycles its mark ○ → ✓ → ✗ → ○, and send results puts them all in the prompt on one line. With \`${TO} <session id>\` among the words, the button sends that line to that session instead.`, ...feature.checks.map(c => `- ${c.id} ${c.text}`)]
-      : []),
+    ...checksText(feature),
   ].join('\n')
 }
 
@@ -193,59 +345,62 @@ export const pickNotes = ({ Box, Text }: ElementTable, feature: TrialSpec, picks
   </Box>
 )
 
-export type BandButton = (key: string, label: string, press: () => unknown, face: RenderElement) => RenderElement
+export const NOTE_WORD = 'note'
 
-export type BandActions = { button: BandButton; choose: (variable: string, n: number) => void; check: (id: string) => void; send: () => Promise<void>; close: () => void }
+export const noteLead = (target: string | null): string => `/prismantis ${NOTE_WORD} ${target === null ? '' : `${target} `}`
 
-const CHECKS_ROW = 'checks'
+export type NoteRead = { ok: true; change: NoteChange } | { ok: false; problem: string }
 
-const deliveryNote = ({ Text }: ElementTable, style: Style, delivery: TrialDelivery): RenderElement =>
-  delivery.delivered ? <Text key="sent" color={style.theme.diffAdded}>sent</Text> : <Text key="sent" color={style.theme.diffRemoved} wrap="wrap">{`not sent: ${delivery.reason}`}</Text>
+const FIRST_WORD = /^(\S+)\s*([\s\S]*)$/
 
-export const drawTrialBand = (el: ElementTable, style: Style, feature: TrialSpec, run: TrialRun, act: BandActions): RenderElement => {
-  const { Box, Text } = el
-  const accent = accentOf(style)
-  const ink = inkOn(accent)
-  const name = Math.max(...[...feature.variables.map(v => v.name), ...(feature.checks.length ? [CHECKS_ROW] : [])].map(n => n.length)) + 2
-  const face = (text: string, current: boolean) =>
-    current ? <Text bold backgroundColor={accent} color={ink} inverse={ink === undefined}>{text}</Text> : <Text dimColor>{text}</Text>
-  const named = (key: string, body: RenderElement) => (
-    <Box key={key} flexDirection="row">
-      <Box width={name} flexShrink={0}><Text bold>{key}</Text></Box>
-      {body}
-    </Box>
-  )
-  return (
-    <Box key="trial" flexDirection="column">
-      <Box key="head" flexDirection="row" columnGap={2}>
-        <Text key="title" bold color={accent}>{`${feature.title} trial ${run.run}`}</Text>
-        {feature.checks.length ? act.button(SEND_KEY, run.to === null ? 'put the check results in the prompt' : `send the check results to session ${run.to}`, act.send, <Text bold color={accent}>{sendLabel(run)}</Text>) : null}
-        {run.delivery ? deliveryNote(el, style, run.delivery) : null}
-        {act.button(CLOSE_KEY, `close the ${feature.title} trial band`, act.close, <Text dimColor>✕ close</Text>)}
-      </Box>
-      {feature.variables.map(v =>
-        named(v.name, (
-          <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-            {v.options.map((o, i) =>
-              act.button(optionKey(v.name, i + 1), `${v.name}${i + 1}: ${o.say}`, () => act.choose(v.name, i + 1), face(` ${i + 1} ${o.short} `, chosenOption(feature, run.picks, v.name) === i + 1)),
-            )}
-          </Box>
-        )),
-      )}
-      {feature.checks.length
-        ? named(CHECKS_ROW, (
-            <Box flexDirection="column">
-              {feature.checks.map(c =>
-                act.button(checkKey(c.id), `${c.id}: mark ${c.text} passed, failed or not checked`, () => act.check(c.id), (
-                  <Text wrap="wrap">
-                    {statusFace(el, style, run.checks[c.id])}
-                    <Text key="t">{` ${c.id} ${c.text}`}</Text>
-                  </Text>
-                )),
-              )}
-            </Box>
-          ))
-        : null}
-    </Box>
-  )
+const DIGITS = /^\d+$/
+
+const REMOVE = /^-(\d+)$/
+
+const changeOf = (target: string | null, rest: string): NoteRead => {
+  const text = rest.trim()
+  const remove = REMOVE.exec(text)
+  if (remove) return { ok: true, change: { kind: 'remove', target, n: Number(remove[1]) } }
+  if (!text) return { ok: false, problem: `nothing written after ${noteLead(target).trim()}: write a text to add a note, or -<n> to remove note n` }
+  return { ok: true, change: { kind: 'add', target, text } }
 }
+
+export const readNote = (feature: TrialSpec, args: string): NoteRead => {
+  const match = FIRST_WORD.exec(args.trim())
+  const head = match?.[1]
+  if (head !== undefined && noteTargets(feature).includes(head)) return changeOf(head, match![2]!)
+  if (head !== undefined && DIGITS.test(head)) return { ok: false, problem: `the ${feature.title} trial has no check ${head}: its checks are ${feature.checks.map(c => c.id).join(', ')}` }
+  return changeOf(null, args)
+}
+
+const LEAD = new RegExp(`^/prismantis ${NOTE_WORD}(?:\\s+|$)`)
+
+export const afterLead = (feature: TrialSpec, draft: string): string => {
+  const lead = LEAD.exec(draft)
+  if (!lead) return draft
+  const rest = draft.slice(lead[0].length)
+  const word = FIRST_WORD.exec(rest)
+  return word && noteTargets(feature).includes(word[1]!) ? word[2]! : rest
+}
+
+const targetName = (feature: TrialSpec, target: string): string => (feature.variables.some(v => v.name === target) ? `row ${target}` : `check ${target}`)
+
+export const noteReply = (feature: TrialSpec, change: NoteChange, kept: number, run: number): string => {
+  const where = change.target === null ? `trial run ${run}` : `${targetName(feature, change.target)} (trial run ${run})`
+  const what = change.target === null ? 'Note' : 'Comment'
+  return change.kind === 'add' ? `${what} ${kept} kept on ${where}.` : `${what} ${change.n} removed from ${where}; ${kept} left.`
+}
+
+export const keptNotes = (run: TrialRun, target: string | null): number => notesOf(run, target).length
+
+export const noteProblem = (run: TrialRun, change: NoteChange): string | undefined => {
+  if (change.kind === 'add') return undefined
+  const kept = keptNotes(run, change.target)
+  if (change.n >= 1 && change.n <= kept) return undefined
+  const whose = change.target === null ? 'the run' : change.target
+  return `${whose} has no note ${change.n}: ${kept ? `its notes are 1 to ${kept}` : 'it has none'}`
+}
+
+export const markedRatio = (feature: TrialSpec, run: TrialRun): string => `${feature.checks.filter(c => run.checks[c.id] !== undefined).length}/${feature.checks.length}`
+
+export const markedCount = (feature: TrialSpec, run: TrialRun): string => `${markedRatio(feature, run)} marked`

@@ -81,10 +81,10 @@ A look is chosen in a real session, on the real case, never from a text mockup o
 - `/prismantis try <feature> <variable><n> [<variable><n> ...]`, e.g. `/prismantis try cards placeStyle2 stepsTitle3`. Each open variable is named after the option it decides, letters only, and each of its options gets a number.
 - Option 1 of every variable is the baseline, so every command draws the same content with only the named variables changed. Variables combine in one command, so the final mix can be checked as a whole.
 - `/prismantis try <feature>` draws the baseline and opens the band; a wrong word prints every variable, its options and what each option changes.
-- The trial opens a band with one row of option buttons per variable, the current one marked; a click switches that variable and redraws the trial in place, so nobody retypes commands. Every trial uses the same band code.
+- The trial opens a band with one row of option buttons per variable, the current one marked; a click switches that variable and redraws the trial in place, so nobody retypes commands. Every trial uses the same band code, whose look is fixed: `hooks/trial-band.tsx` draws the band and reads its keys, `hooks/trials.tsx` holds the run state and the parsing. The band survives a reload, ends when another trial starts or with `/prismantis try close`, and `/prismantis try last` brings it back.
 - Once a variable is picked, it leaves the trial: fixed at the pick, or a real option with the pick as default. Only open variables are listed, except in a trial kept as a review harness such as `/prismantis try cards`.
 - Every option draws the same real content: the actual case under test, not a sample made up for the trial.
-- The picks become the option defaults (more than one plausible look stays an option, as the Rules say). The feature's trial (its spec, draw function and content) is removed before the merge, unless it stays as a review harness like `/prismantis try cards`; the shared band in `hooks/trials.tsx` and `/prismantis try` stay as tooling for the next trial.
+- The picks become the option defaults (more than one plausible look stays an option, as the Rules say). The feature's trial (its spec, draw function and content) is removed before the merge, unless it stays as a review harness like `/prismantis try cards`; the shared band in `hooks/trials.tsx` and `hooks/trial-band.tsx` and `/prismantis try` stay as tooling for the next trial.
 
 ## Adding an option
 

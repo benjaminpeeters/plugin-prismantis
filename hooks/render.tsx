@@ -1855,7 +1855,9 @@ export const inkOn = (color: string | undefined): string | undefined => (color &
 
 const SOFT_SHARE = 0.25
 
-export const softBand = (color: string | undefined, background?: string): string | undefined => (color && HEX.test(color) ? tint(groundOf(color, background), color, SOFT_SHARE) : undefined)
+export const shade = (color: string | undefined, background: string | undefined, share: number): string | undefined => (color && HEX.test(color) ? tint(groundOf(color, background), color, share) : undefined)
+
+export const softBand = (color: string | undefined, background?: string): string | undefined => shade(color, background, SOFT_SHARE)
 
 export const fullHue = (hex: string): string => {
   const [r, g, b] = channels(hex).map(v => v / 255) as [number, number, number]
