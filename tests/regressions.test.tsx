@@ -371,6 +371,8 @@ test('the help screen shows every element prismantis draws', async () => {
   expect(showcaseText([])).toContain('? (asks Claude to explain it)')
   expect(showcaseText([])).toContain('a command past `handoffFold` screen lines folds under show full command')
   expect(showcaseText([])).toContain('`handoffLayout`, `handoffIndent`, `handoffPrompt`, `handoffHighlight` and `handoffBand`')
+  expect(helpText([])).toContain('| `/release-notes [version]` |')
+  expect(showcaseText([])).toContain('| `/release-notes [version]` |')
   expect(showcaseText([])).toContain('in the reply text\'s column and as wide as that text')
   expect(showcaseText([])).toContain('`[↑ 2 commands are waiting for you]` that jumps back to the first card')
   expect(showcaseText([])).toContain('a ≡ (`listIcon`) beside it that opens the list of their commands')

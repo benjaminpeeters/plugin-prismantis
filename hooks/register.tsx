@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, PluginOptions, PromptOrigin, Register, RenderElement, RenderSurface } from 'claude-code'
+import type { CommandRunResult, EngineInterface, PluginOptions, PromptOrigin, Register, RenderElement, RenderSurface } from 'claude-code'
 
 import { clockText, endedAt, promptKey, sentAt, turnOf, withRecord, withReply } from './clock'
 import type { Formula } from './latex'
@@ -18,7 +18,7 @@ import { cardGlyph } from './cards'
 import type { CalledCard, Handoff, HandoffCard } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawPointer, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
 import type { Opening, PlaceKind, Places } from './places'
-import type { BandSite, ContinuingStep, RunMark, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
+import type { BandSite, ContinuingStep, FoldState, RunMark, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
 import type { StepSet, StepTools } from './steps'
 import { STEPS_SAMPLE, STEPS_TOOL, STEPS_TOOL_SPEC, cycled, drawSteps, stepsOpenings, stepsResult, toolSteps } from './steps'
 import type { TrialFeature, TrialShown, TrialSpec, TrialView } from './trials'
@@ -27,6 +27,10 @@ import type { BandActions, BandCommand, BandPress, BandView } from './trial-band
 import { BAND_KEYS, bandKey, drawTrialForm, missingTrial, stepRing } from './trial-band'
 import { NO_FLOW, closeWindow, continuesAt, endStep, handoffFlow, isStep, nextHandoffOnly, openWindow, stepTexts, toolInWindow, withFlow } from './turns'
 import { renderLine } from './render-log'
+import type { Entry, NotesView, Release } from './notes'
+import { NOTES_COMMAND, NOTES_SEEN, PICK_ARG, PICK_CHOICES, entryPrompt, notesText, notesViewOf, patternsOf, pickReleases, releaseView, releasesOf, seenAfter, withNote } from './notes'
+import type { Folds, Picker } from './notes-draw'
+import { drawNotes, paintOf } from './notes-draw'
 import { drawDiagrams } from './mermaid'
 import type { CopyButton, DrawFold, DrawPaste, Fold, FoldLook, TerminalEnv } from './render'
 import type { AgentColors, AsideMessage, RowHint, RowToggle, TalkHint, TalkKind, ToolRow } from './render'
@@ -80,6 +84,8 @@ const formulas = atom({ plugin: 'prismantis', key: 'formulas' } as const, {})
 const latexDir = atom({ plugin: 'prismantis', key: 'dir' } as const, '')
 const unfolded = atom({ plugin: 'prismantis', key: 'unfolded' } as const, [] as string[])
 
+const notesPicked = atom({ plugin: 'prismantis', key: 'notesPicked' } as const, {} as Record<string, string>)
+const notesFolds = atom({ plugin: 'prismantis', key: 'notesFolds' } as const, {} as Record<string, FoldState>)
 const handoffRuns = atom({ plugin: 'prismantis', key: 'handoffRuns' } as const, {} as Record<string, RunMark>)
 const bandFocus = atom({ plugin: 'prismantis', key: 'bandFocus' } as const, null as TrialFocus)
 
@@ -172,8 +178,11 @@ const firstDrawn = async ($: EngineInterface, id: string): Promise<number> => {
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
+const keepLast = <T,>(record: Readonly<Record<string, T>>, key: string, value: T, max: number): Record<string, T> =>
+  Object.fromEntries([...Object.entries(record).filter(([k]) => k !== key), [key, value]].slice(-max))
+
 const markRun = ($: EngineInterface, mark: string, result: RunMark) =>
-  update($, handoffRuns, runs => Object.fromEntries([...Object.entries(runs).filter(([k]) => k !== mark), [mark, result]].slice(-RUNS_KEPT)))
+  update($, handoffRuns, runs => keepLast(runs, mark, result, RUNS_KEPT))
 
 const runButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, glyph: string, slash: SlashCommand, { line, key, mark }: RunTarget): RenderElement => {
   const press = async () => {
@@ -463,6 +472,75 @@ const foldButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['re
   return { folded, faced: look?.face !== undefined, element, around: (rows, hover) => <el.Button key={`${key}.rows`} plain label={label} hover={hover} onPress={toggle}>{rows}</el.Button> }
 }
 
+const changelogPath = async ($: EngineInterface): Promise<string> => {
+  const dir = await $.env.get('CLAUDE_CONFIG_DIR')
+  if (dir) return `${dir}/cache/changelog.md`
+  const home = await $.env.get('HOME')
+  if (!home) throw new Error('prismantis: HOME is not set, so the changelog cannot be found')
+  return `${home}/.claude/cache/changelog.md`
+}
+
+const seenVersion = async ($: EngineInterface): Promise<string | undefined> => {
+  const stored = await $.store.get(NOTES_SEEN)
+  if (stored === undefined || typeof stored === 'string') return stored
+  throw new Error(`prismantis: the stored ${NOTES_SEEN} is ${JSON.stringify(stored)}, not a version`)
+}
+
+type Changelog = { releases: Release[] } | { error: string }
+
+const changelogs = new Map<string, Promise<Changelog>>()
+
+const readChangelog = async ($: EngineInterface, fresh: boolean): Promise<Changelog> => {
+  const path = await changelogPath($)
+  const cached = changelogs.get(path)
+  if (cached && !fresh) return cached
+  const loaded = $.fs.read(path).then(
+    (text: string) => ({ releases: releasesOf(text) }),
+    (err: unknown) => ({ error: `Cannot read Claude Code's changelog at ${path}: ${reasonOf(err)}. Claude Code saves it there when it fetches its release notes; set releaseNotes to false in /config for the built-in /release-notes.` }),
+  )
+  changelogs.set(path, loaded)
+  return loaded
+}
+
+type Asked = { version: string } | { declined: string }
+
+const askRelease = ($: EngineInterface, releases: Release[]): Promise<Asked> =>
+  $.ui.ask('Which release of Claude Code? Type any other version under Other.', { header: 'Release', options: releases.slice(0, PICK_CHOICES).map(r => r.version) }).then(
+    (version: string) => ({ version }),
+    (err: unknown) => ({ declined: reasonOf(err) }),
+  )
+
+const releaseNotes = async ($: EngineInterface, args: string): Promise<CommandRunResult> => {
+  const log = await readChangelog($, true)
+  if ('error' in log) return { text: log.error, isTextDisplayOnly: true }
+  const asked: Asked = args.trim() === PICK_ARG ? await askRelease($, log.releases) : { version: args }
+  if ('declined' in asked) return { text: `No release picked: ${asked.declined}`, isTextDisplayOnly: true }
+  const seen = await seenVersion($)
+  const picked = pickReleases(log.releases, asked.version, seen)
+  if (!picked.ok) return { text: picked.error, isTextDisplayOnly: true }
+  const next = seenAfter(seen, picked.releases)
+  if (next !== undefined) await $.store.set(NOTES_SEEN, next)
+  return { text: notesText(picked.heading, picked.releases), isTextDisplayOnly: true }
+}
+
+const PICKS_KEPT = 50
+
+const askEntry = ($: EngineInterface, versions: readonly string[]) => (entry: Entry) =>
+  void $.prompt.submit({ text: entryPrompt(entry, versions) }).catch((err: unknown) => $.ui.toast(`Could not ask about the entry: ${reasonOf(err)}`))
+
+const notesPicker = async ($: EngineInterface, requestId: string, shown: NotesView): Promise<{ view: NotesView; picker?: Picker }> => {
+  const log = await readChangelog($, false)
+  if ('error' in log) return { view: withNote(shown, log.error) }
+  const chosen = (await read($, notesPicked))[requestId]
+  const release = log.releases.find(r => r.version === chosen)
+  const view = release ? releaseView(release) : shown
+  const versions = log.releases.map(r => r.version)
+  const missing = view.versions.filter(v => !versions.includes(v))
+  if (missing.length > 0) return { view: withNote(view, `${missing.join(' and ')} not in the cached changelog, so no older or newer release to step to`) }
+  const pick = (version: string) => void update($, notesPicked, picks => keepLast(picks, requestId, version, PICKS_KEPT))
+  return { view, picker: { versions, pick, top: () => void scrollTo($, requestId, "the release notes' top") } }
+}
+
 const KEPT_LOOK: FoldLook = { label: 'show', close: 'hide' }
 
 const drawKept = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, kept: string[], id: string) => {
@@ -564,9 +642,9 @@ const placedCard = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Sty
   <el.Box key={key} paddingLeft={CARD_INDENT}>{drawHandoff(el, style, handoff, { ...card, span: proseMeasure(style, columns) }, key, columns)}</el.Box>
 )
 
-const scrollTo = async ($: EngineInterface, requestId: string): Promise<void> => {
+const scrollTo = async ($: EngineInterface, requestId: string, what: string): Promise<void> => {
   const moved = await $.ui.scroll({ to: { requestId }, block: 'start' }).catch((err: unknown) => ({ deny: reasonOf(err) }))
-  if (moved.deny !== undefined) $.ui.toast(`Could not jump to the card: ${moved.deny}`)
+  if (moved.deny !== undefined) $.ui.toast(`Could not jump to ${what}: ${moved.deny}`)
 }
 
 const fillPrompt = async ($: EngineInterface, text: string) => {
@@ -607,6 +685,16 @@ const TRIAL_SPECS: readonly TrialSpec[] = checkedTrials<TrialSpec>([])
 
 const drawTrialContent = async (_$: EngineInterface, name: string, _view: TrialView): Promise<RenderElement[]> => {
   throw new Error(`The ${name} trial has no draw function in drawTrialContent`)
+}
+
+const FOLDS_KEPT = 200
+
+const notesFoldsOf = async ($: EngineInterface): Promise<Folds> => {
+  const kept = await read($, notesFolds)
+  return {
+    state: (key, initial) => kept[key] ?? initial,
+    set: (key, state) => void update($, notesFolds, folds => keepLast(folds, key, state, FOLDS_KEPT)),
+  }
 }
 
 const trialsOf = ($: EngineInterface): TrialFeature[] => TRIAL_SPECS.map(spec => ({ ...spec, draw: (view: TrialView) => drawTrialContent($, spec.name, view) }))
@@ -860,7 +948,7 @@ const endCards = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']
   const cards = (await read($, flowState)).ends[text.trim()]
   if (cards === undefined) return null
   const card = handoffCard(cardButtons($, el, style), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', [])
-  return drawPointer(el, style, calledCards(cards), card, id => () => scrollTo($, id), columns)
+  return drawPointer(el, style, calledCards(cards), card, id => () => scrollTo($, id, 'the card'), columns)
 }
 
 const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, blocks: ReturnType<typeof parse>, columns: number, math: Map<number, Typeset> = new Map(), pictures: Map<number, Picture> = new Map(), reply?: string, open?: string[], notes?: ReplyNotes): RenderElement[] => {
@@ -1621,6 +1709,8 @@ export const register: Register = (on, options) => {
     return { text: await setTheme($, picked, name) }
   })
 
+  if (style.releaseNotes) on('command.run', { command: NOTES_COMMAND }, async ($, e) => releaseNotes($, e.args))
+
   on('ui.render', { component: 'TurnDuration' }, async ($, e) => {
     const at = style.clock === 'off' ? undefined : endedAt(await read($, turnEnds), e.props.durationMs, await firstDrawn($, e.requestId))
     const time = at === undefined ? undefined : clockText(at, await $.clock.now(), style.clock)
@@ -1704,6 +1794,17 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'InfoNotice' }, async (_$, e, next) =>
     mirrored(style) && hasRtl(e.props.text) && opensLatin(e.props.text) ? next({ ...e, props: { ...e.props, text: ROW_MARK_TEXT + e.props.text } }) : next(e))
+
+  on('ui.render', { component: 'CommandOutput' }, async ($, e, next) => {
+    const shown = e.props.command === NOTES_COMMAND && style.releaseNotes && !e.props.isErrored ? notesViewOf(e.props.text) : null
+    if (!shown) return next(e)
+    const el = $.ui.resolve(e)
+    const drawn = fit(e.viewport)
+    const { view, picker } = await notesPicker($, e.requestId, shown)
+    const columns = columnsOf(e.viewport)
+    const room = { width: drawn.notes.width, columns, reply: proseMeasure(drawn, columns) }
+    return drawNotes(el, paintOf(drawn, askEntry($, view.versions)), patternsOf(drawn.notes), view, await notesFoldsOf($), `notes:${e.requestId}`, room, picker)
+  })
 
   on('ui.render', { component: 'CommandOutput' }, async ($, e, next) => {
     if (e.props.isErrored) return next(e)

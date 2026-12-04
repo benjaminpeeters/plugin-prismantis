@@ -57,6 +57,8 @@ export const withEntry = <T>(record: Readonly<Record<string, T>>, key: string, v
 
 export const trimmed = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
 
+export const doubled = (names: readonly string[]): string | undefined => names.find((name, i) => names.indexOf(name) !== i)
+
 export const oneOf =
   <T extends string>(list: readonly T[]) =>
   (value: unknown): value is T =>

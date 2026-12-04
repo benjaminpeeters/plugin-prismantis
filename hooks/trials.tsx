@@ -1,7 +1,7 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { TrialDelivery, TrialMark, TrialRun, TrialRunView, TrialState, TrialTab } from '../types'
-import { withEntry } from './places'
+import { doubled, withEntry } from './places'
 import type { Style } from './theme'
 
 export type TrialOption = { short: string; say: string }
@@ -265,8 +265,6 @@ const VARIABLE_NAME = /^[a-zA-Z]+$/
 
 const CHECK_ID = /^[a-zA-Z0-9_-]+$/
 
-const doubled = (names: readonly string[]): string | undefined => names.find((name, i) => names.indexOf(name) !== i)
-
 export type Decision = { feature: string; variable: string; pick: string; decided: `${number}-${number}-${number}` }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -292,6 +290,14 @@ export const DECIDED: readonly Decision[] = checkedDecisions([
   { feature: 'band', variable: 'labels', pick: 'plain', decided: '2026-12-04' },
   { feature: 'band', variable: 'layout', pick: 'columns', decided: '2026-12-04' },
   { feature: 'band', variable: 'marks', pick: 'cell', decided: '2026-12-04' },
+  { feature: 'notes', variable: 'notesPlatformMark', pick: 'tint', decided: '2026-12-04' },
+  { feature: 'notes', variable: 'notesTerms', pick: 'bold, each term its own color', decided: '2026-12-04' },
+  { feature: 'notes', variable: 'notesAdded', pick: 'green', decided: '2026-12-04' },
+  { feature: 'notes', variable: 'notesTagStyle', pick: 'sub', decided: '2026-12-04' },
+  { feature: 'notes', variable: 'notesSmallTags', pick: 'own', decided: '2026-12-04' },
+  { feature: 'notes', variable: 'notesKind', pick: 'glyph-column', decided: '2026-12-04' },
+  { feature: 'notes', variable: 'notesAsk', pick: 'edge', decided: '2026-12-04' },
+  { feature: 'notes', variable: 'notesWidth', pick: 'text', decided: '2026-12-04' },
 ])
 
 const refuseDecided = (feature: TrialSpec): void => {

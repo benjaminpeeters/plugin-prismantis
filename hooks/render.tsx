@@ -49,38 +49,47 @@ export const tap = (glyph: string): string => ` ${glyph} `
 
 const widestLine = (text: string): number => Math.max(...text.split('\n').map(width))
 
-const wrapRanges = (text: string, w: number): [number, number][] => {
+const cutWord = (text: string, start: number, end: number, room: (line: number) => number, out: [number, number][]): number => {
+  let from = start
+  let cut = start
+  let taken = 0
+  for (const g of graphemes(text.slice(start, end))) {
+    const step = width(g)
+    if (cut > from && taken + step > room(out.length)) {
+      out.push([from, cut])
+      from = cut
+      taken = 0
+      if (width(text.slice(from, end)) <= room(out.length)) break
+    }
+    cut += g.length
+    taken += step
+  }
+  return from
+}
+
+export const wrapRanges = (text: string, w: number, later = w): [number, number][] => {
   const br = text.indexOf('\n')
-  if (br >= 0) return [...wrapRanges(text.slice(0, br), w), ...wrapRanges(text.slice(br + 1), w).map(([a, b]): [number, number] => [a + br + 1, b + br + 1])]
+  if (br >= 0) return [...wrapRanges(text.slice(0, br), w, later), ...wrapRanges(text.slice(br + 1), later, later).map(([a, b]): [number, number] => [a + br + 1, b + br + 1])]
   if (width(text) <= w) return [[0, text.length]]
+  const room = (line: number): number => (line === 0 ? w : later)
   const out: [number, number][] = []
   let line: [number, number] | undefined
   let used = 0
   for (const word of text.matchAll(/\S+/g)) {
     let start = word.index
     const end = start + word[0].length
-    let size = width(word[0])
-    if (size > w) {
+    const gap = line ? width(text.slice(line[1], start)) : 0
+    const whole = width(word[0])
+    const joins = line !== undefined && used + gap + whole <= room(out.length)
+    if (!joins && whole > room(line ? out.length + 1 : out.length)) {
       if (line) out.push(line)
       line = undefined
-      let cut = start
-      let taken = 0
-      for (const g of graphemes(text.slice(start, end))) {
-        const step = width(g)
-        if (cut > start && taken + step > w) {
-          out.push([start, cut])
-          start = cut
-          size -= taken
-          taken = 0
-          if (size <= w) break
-        }
-        cut += g.length
-        taken += step
-      }
+      start = cutWord(text, start, end, room, out)
     }
     if (start === end) continue
-    const joined = line ? used + width(text.slice(line[1], start)) + size : Infinity
-    if (line && joined <= w) {
+    const size = width(text.slice(start, end))
+    const joined = line ? used + gap + size : Infinity
+    if (line && joined <= room(out.length)) {
       line = [line[0], end]
       used = joined
     } else {
@@ -1860,6 +1869,25 @@ const SOFT_SHARE = 0.25
 export const shade = (color: string | undefined, background: string | undefined, share: number): string | undefined => (color && HEX.test(color) ? tint(groundOf(color, background), color, share) : undefined)
 
 export const softBand = (color: string | undefined, background?: string): string | undefined => shade(color, background, SOFT_SHARE)
+
+export const MARK_LOOKS = ['bold', 'badge', 'tint', 'underline'] as const
+
+export type MarkLook = (typeof MARK_LOOKS)[number]
+
+export const markText = ({ Text }: ElementTable, look: MarkLook, color: string | undefined, background: string | undefined, text: string, key: string): RenderElement => {
+  switch (look) {
+    case 'badge': {
+      const ink = inkOn(color)
+      return <Text key={key} bold color={ink} backgroundColor={color} inverse={ink === undefined}>{text}</Text>
+    }
+    case 'tint':
+      return <Text key={key} color={color} backgroundColor={softBand(color, background)}>{text}</Text>
+    case 'bold':
+      return <Text key={key} bold color={color}>{text}</Text>
+    case 'underline':
+      return <Text key={key} underline color={color}>{text}</Text>
+  }
+}
 
 export const fullHue = (hex: string): string => {
   const [r, g, b] = channels(hex).map(v => v / 255) as [number, number, number]

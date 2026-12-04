@@ -12,6 +12,8 @@ export type TurnWindow = { turnId: string; start: number; tool?: number; end?: n
 
 export type RunMark = 'ran' | 'failed'
 
+export type FoldState = 'folded' | 'important' | 'open'
+
 export type Verdict = 'passed' | 'failed'
 
 export type TrialDelivery = { delivered: true } | { delivered: false; reason: string }
@@ -59,6 +61,8 @@ declare module 'claude-code' {
       trialState: Shaped<TrialState>
       bandFocus: TrialFocus
       trialPicks: Shaped<Record<string, Record<string, number>>>
+      notesPicked: Record<string, string>
+      notesFolds: Record<string, FoldState>
       sent: { text: string; at: number }[]
       turnEnds: { durationMs: number; at: number }[]
       replies: { durationMs: number; at: number; text: string }[]

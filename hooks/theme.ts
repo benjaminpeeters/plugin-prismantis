@@ -1,9 +1,12 @@
 import type { PluginOptions } from 'claude-code'
 
 import type { ClipboardBackend } from './clipboard'
+import type { Mark, NotesLook, PlatformGroup, PlatformName, TermColor, TermLook } from './notes'
+import { NOTES_ADDED, NOTES_ASKS, NOTES_COMMAND_COLORS, NOTES_KINDS, NOTES_PLATFORM_NAMES, NOTES_SMALL_TAGS, NOTES_TAG_STYLES, NOTES_WIDTHS, isPlatformName, termPattern } from './notes'
+import { doubled, oneOf } from './places'
 import type { PresetName } from './presets'
 import { PRESET_BACKGROUNDS, PRESET_NAMES, PRESETS } from './presets'
-import { width } from './render'
+import { MARK_LOOKS, width } from './render'
 import type { Shape, Terminal } from './rtl'
 import { TERMINALS } from './rtl'
 
@@ -124,6 +127,8 @@ export type Style = {
   reorder: boolean
   shape: Shape
   latex: boolean
+  releaseNotes: boolean
+  notes: NotesLook
   cwd: string
   home: string
 }
@@ -140,6 +145,7 @@ export const RANDOM_THEMES: readonly string[] = PRESET_NAMES.filter(t => !/latte
 export const FORK_OPTIONS = [
   'diffWidth', 'diffFold', 'diffTint', 'diffWordTint', 'proseCap', 'toolWidth', 'diffToggle', 'stepMark', 'editErrors', 'editRow', 'createdStyle',
   'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'steps', 'stepsTitle', 'placeStyle', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'listIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
+  'releaseNotes', 'notesTerms', 'notesHidden', 'notesPlatforms', 'notesCommandColor', 'notesKind', 'notesTagStyle', 'notesAdded', 'notesSmallTags', 'notesPlatformMark', 'notesWidth', 'notesAsk',
 ] as const
 
 export type ForkOption = (typeof FORK_OPTIONS)[number]
@@ -185,6 +191,75 @@ const wholeNumber = (value: unknown, min: number, max: number, rule: string): nu
   const n = typeof value === 'string' ? (value.trim() === '' ? NaN : Number(value)) : value
   return typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max ? n : fail(rule, value)
 }
+
+const TERM = /^[\w.+#-]+( [\w.+#-]+)*$/
+
+const platformList = (options: PluginOptions, key: ForkOption): PlatformName[] => {
+  const names: PlatformName[] = []
+  for (const item of text(options, key).split(',')) {
+    const name = item.trim().toLowerCase()
+    if (name === '') continue
+    if (!isPlatformName(name)) return fail(`${key} must be empty or a comma-separated list of ${Object.keys(NOTES_PLATFORM_NAMES).join(', ')}, and "${name}" is not one`, options[key])
+    names.push(name)
+  }
+  const twice = doubled(names)
+  return twice === undefined ? names : fail(`${key} names the platform "${twice}" twice; list each platform once`, options[key])
+}
+
+const isToken = oneOf(TOKENS)
+
+const isMarkLook = oneOf(MARK_LOOKS)
+
+const colorFor = (color: string): TermColor | null => {
+  if (isToken(color)) return { token: color }
+  return isColor(color) ? { value: color } : null
+}
+
+const lookOf = (look: string, color: string, rule: () => never): Mark => {
+  const parsed = colorFor(color)
+  return isMarkLook(look) && parsed ? { look, color: parsed } : rule()
+}
+
+const markOf = (term: string, look: string, color: string, rule: () => never): TermLook => (TERM.test(term) ? { term, ...lookOf(look, color, rule) } : rule())
+
+const COLOR_RULE = `look ${MARK_LOOKS.join(' or ')}, color a theme color name (${TOKENS.join(', ')}) or a color such as #e5c07b`
+
+const termLooks = (options: PluginOptions, key: ForkOption): TermLook[] => {
+  const looks = termItems(options, key)
+  const terms = looks.map(l => l.term)
+  const pairs = terms.flatMap((later, i) => terms.slice(0, i).map(earlier => [earlier, later] as const))
+  const clash = pairs.find(([a, b]) => termPattern(a).test(b) || termPattern(b).test(a))
+  return clash === undefined ? looks : fail(`${key} names "${clash[0]}" and "${clash[1]}", which match the same words; keep one of them`, options[key])
+}
+
+const termItems = (options: PluginOptions, key: ForkOption): TermLook[] =>
+  text(options, key).split(',').map(item => item.trim()).filter(item => item !== '').map(item => {
+    const rule = () => fail(`${key} must be comma-separated term:look:color items, ${COLOR_RULE}; "${item}" is not one`, options[key])
+    const [term = '', look = '', color = '', ...rest] = item.split(':').map(part => part.trim())
+    return rest.length > 0 ? rule() : markOf(term, look, color, rule)
+  })
+
+const platformMark = (options: PluginOptions): Mark => {
+  const rule = () => fail(`notesPlatformMark must be look:color, like tint:accent, ${COLOR_RULE}`, options.notesPlatformMark)
+  const [look = '', color = '', ...rest] = text(options, 'notesPlatformMark').split(':').map(part => part.trim())
+  return rest.length > 0 ? rule() : lookOf(look, color, rule)
+}
+
+const platformGroups = (options: PluginOptions, key: ForkOption): PlatformGroup[] => {
+  const groups = platformItems(options, key)
+  const twice = doubled(groups.map(g => g.name))
+  return twice === undefined ? groups : fail(`${key} names the group "${twice}" twice; give each group one entry`, options[key])
+}
+
+const platformItems = (options: PluginOptions, key: ForkOption): PlatformGroup[] =>
+  text(options, key).split(';').map(item => item.trim()).filter(item => item !== '').map(item => {
+    const at = item.indexOf(':')
+    const name = item.slice(0, at).trim()
+    const terms = item.slice(at + 1).split(',').map(term => term.trim()).filter(term => term !== '')
+    const bad = terms.find(term => !TERM.test(term))
+    const rule = `${key} must be groups like "Windows: Windows, WSL; Apple: macOS, iOS", each a name, a colon and comma-separated words; "${item}" is not one`
+    return at > 0 && name !== '' && terms.length > 0 && bad === undefined ? { name, terms } : fail(rule, options[key])
+  })
 
 const proseColumns = (value: unknown): number => wholeNumber(value, 40, 200, 'proseCap is on, so proseWidth must be a whole number of columns from 40 to 200')
 
@@ -304,6 +379,20 @@ export const resolveStyle = (options: PluginOptions): Style => {
     reorder: rtl !== 'auto' && rtl !== 'off',
     shape: rtl === 'auto' || rtl === 'off' ? 'visual' : TERMINALS[rtl],
     latex: options.latex === true,
+    releaseNotes: flag(options, 'releaseNotes'),
+    notes: {
+      terms: termLooks(options, 'notesTerms'),
+      platformMark: platformMark(options),
+      hidden: platformGroups(options, 'notesHidden'),
+      platforms: platformList(options, 'notesPlatforms'),
+      commandColor: choice(options, 'notesCommandColor', NOTES_COMMAND_COLORS),
+      kind: choice(options, 'notesKind', NOTES_KINDS),
+      tagStyle: choice(options, 'notesTagStyle', NOTES_TAG_STYLES),
+      added: choice(options, 'notesAdded', NOTES_ADDED),
+      smallTags: choice(options, 'notesSmallTags', NOTES_SMALL_TAGS),
+      width: choice(options, 'notesWidth', NOTES_WIDTHS),
+      askAt: choice(options, 'notesAsk', NOTES_ASKS),
+    },
     cwd: '',
     home: '',
   }

@@ -4,7 +4,7 @@ import type { RunMark } from '../types'
 import type { CardKind, Opening } from './places'
 import { HERE, opensElsewhere } from './places'
 import type { CopyButton } from './render'
-import { fitText, foldRows, inkOn, previewBand, shellSegments, softBand, width } from './render'
+import { fitText, foldRows, markText, previewBand, shellSegments, softBand, width } from './render'
 import type { PlaceStyle, Style } from './theme'
 
 export type SlashCommand = { command: string; args: string }
@@ -228,18 +228,16 @@ const placeSegs = (e: CardEntry): Seg[] => {
 const segsWidth = (style: Style, segs: readonly Seg[]): number =>
   segs.reduce((sum, seg) => sum + ('text' in seg ? width(seg.text) : width(placeLabel(seg.place)) + PLACE_EXTRA[style.placeStyle]), 0)
 
-const drawPlace = ({ Text }: ElementTable, style: Style, color: string | undefined, name: string, key: string): RenderElement => {
+const drawPlace = (el: ElementTable, style: Style, color: string | undefined, name: string, key: string): RenderElement => {
   switch (style.placeStyle) {
-    case 'chip': {
-      const ink = inkOn(color)
-      return <Text key={key} bold backgroundColor={color} color={ink} inverse={ink === undefined}>{` ${name} `}</Text>
-    }
+    case 'chip':
+      return markText(el, 'badge', color, style.background, ` ${name} `, key)
     case 'tint':
-      return <Text key={key} bold backgroundColor={softBand(color, style.background)} color={color}>{` ${name} `}</Text>
+      return <el.Text key={key} bold color={color} backgroundColor={softBand(color, style.background)}>{` ${name} `}</el.Text>
     case 'text':
-      return <Text key={key} bold color={color}>{name}</Text>
+      return markText(el, 'bold', color, style.background, name, key)
     case 'underline':
-      return <Text key={key} underline color={color}>{name}</Text>
+      return markText(el, 'underline', color, style.background, name, key)
   }
 }
 
