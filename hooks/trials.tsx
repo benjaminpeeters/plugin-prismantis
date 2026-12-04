@@ -129,7 +129,7 @@ export const closeBand = (state: TrialState): TrialState => ({ ...state, band: n
 
 export const bandRun = (state: TrialState): TrialRun | undefined => (state.band === null ? undefined : state.runs.find(r => r.run === state.band))
 
-const HEAD = /^(.+) trial (\d+): (.*)$/
+const HEAD = /^(?:prismantis: )?(.+) trial (\d+): (.*)$/
 
 const VARIABLE_NAME = /^[a-zA-Z]+$/
 

@@ -83,6 +83,8 @@ test('the head line names the run and its picks, and is read back from the outpu
   expect(readHead([SPEC], 'Sample cards trial 4: mark2 edge2')).toEqual({ feature: SPEC, run: 4, words: ['mark2', 'edge2'] })
   expect(readHead([SPEC], 'Sample cards trial 4: baseline')).toEqual({ feature: SPEC, run: 4, words: [] })
   expect(readHead([SPEC], 'Other trial 4: baseline')).toBeUndefined()
+  expect(readHead([SPEC], 'prismantis: Sample cards trial 4: mark2')).toEqual({ feature: SPEC, run: 4, words: ['mark2'] })
+  expect(readHead([SPEC], 'prismantis: Other trial 4: baseline')).toBeUndefined()
 })
 
 test('a spec is refused for a variable name that is not letters only, a doubled variable or check, or a variable with no options', () => {
@@ -144,7 +146,7 @@ test('/prismantis try lists the cards trial; with it open, the band switches the
   expect((await $.command.run({ command: 'prismantis', args: 'try', ...RUN })).text).toBe('Open trials: /prismantis try cards')
   const head = (await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })).text ?? ''
   expect(head).toBe('Card looks trial 1: baseline')
-  const shown = await $.ui.mount(output(head))
+  const shown = await $.ui.mount(output(`prismantis: ${head}\n`))
   expect(await shown.find({ type: 'Text', text: /^Shell #2$/ })).toMatchObject({ props: { underline: true } })
   expect(await shown.find({ type: 'Text', text: /^Claude Command$/ })).toBeTruthy()
   const band = await $.ui.mount(BAND)
