@@ -158,7 +158,7 @@ test('a decided list entry with a variable that is not letters only, a date that
 
 test('with no trial offered, /prismantis try says so, try last and try close find nothing, and a trial name it does not offer gets the same answer', async $ => {
   expect((await $.command.run({ command: 'prismantis', args: 'try', ...RUN })).text).toBe('No trial is open right now.')
-  expect((await $.command.run({ command: 'prismantis', args: 'try cards', ...RUN })).text).toBe('No trial is open right now.')
+  expect((await $.command.run({ command: 'prismantis', args: 'try steps', ...RUN })).text).toBe('No trial is open right now.')
   expect((await $.command.run({ command: 'prismantis', args: 'try last', ...RUN })).text).toBe('No trial run to bring back yet.\n\nNo trial is open right now.')
   expect((await $.command.run({ command: 'prismantis', args: 'try close', ...RUN })).text).toBe(NOTHING_TO_CLOSE)
 })

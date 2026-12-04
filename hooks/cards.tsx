@@ -45,7 +45,7 @@ export const isCommand = (kind: CardKind): boolean => kind === 'claude' || kind 
 
 const hasText = (kind: CardKind): boolean => isCommand(kind) || kind === 'type'
 
-const BADGE: Record<CardKind, string> = { claude: 'Claude Command', terminal: 'Terminal', type: 'Type', do: 'Do', check: 'Check', tell: 'Tell me' }
+export const BADGE: Record<CardKind, string> = { claude: 'Claude Command', terminal: 'Terminal', type: 'Type', do: 'Do', check: 'Check', tell: 'Tell me' }
 
 export const PROMPT: Record<CardKind, string> = { claude: '❯', terminal: '$', type: '»', do: '', check: '', tell: '' }
 
@@ -213,7 +213,7 @@ const drawButtons = (el: ElementTable, style: Style, e: CardEntry, tools: CardTo
   )
 }
 
-const placeLabel = (where: string): string => (where === HERE ? 'this session' : where)
+export const placeLabel = (where: string): string => (where === HERE ? 'this session' : where)
 
 type Seg = { text: string } | { place: string }
 

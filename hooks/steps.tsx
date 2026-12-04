@@ -2,11 +2,11 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { Verdict } from '../types'
 import type { CardEntry, CardTools, Line, Painted } from './cards'
-import { FRAME, GAPS, accentOf, badgeWidthOf, buttonsWidth, drawEntry, paintPlaces, runnable, textRoom } from './cards'
+import { BADGE, FRAME, GAPS, accentOf, badgeWidthOf, buttonsWidth, cardGlyph, drawEntry, paintPlaces, placeLabel, runnable, textRoom } from './cards'
 import type { CardKind, Opened, Opening, Places, TerminalWhere, Where } from './places'
 import { CARD_KINDS, HERE, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf, withEntry } from './places'
 import { headingColor, inkOn, softBand, tap, width } from './render'
-import type { Style } from './theme'
+import type { StepsMarkerWidth, Style } from './theme'
 
 type StepLines = { text: string; note?: string; warning?: string }
 
@@ -166,6 +166,26 @@ export const stepsOpenings = (set: StepSet): Opening[] => set.steps.flatMap(step
 
 export const stepNumber = (set: StepSet, i: number): string => `${set.label ?? ''}${i + 1}`
 
+const TITLE_HEAD = /^([^:]+):/
+
+const setName = (set: StepSet): string => (set.title ? (TITLE_HEAD.exec(set.title)?.[1] ?? set.title).trim() : 'the steps set')
+
+export const problemLead = (set: StepSet, i: number): string => {
+  const step = set.steps[i]
+  if (!step) throw new Error(`The steps set has no step ${i + 1}`)
+  return `Problem with step ${stepNumber(set, i)} of ${setName(set)} (${BADGE[step.kind]} in ${placeLabel(step.where)}): `
+}
+
+export type ProblemFill = { text: string; bold: number }
+
+const filledLead = (set: StepSet, i: number, draft: string): ProblemFill => {
+  const lead = problemLead(set, i)
+  const earlier = set.steps.map((_, k) => problemLead(set, k)).find(other => draft.startsWith(other))
+  return { text: lead + (earlier === undefined ? draft : draft.slice(earlier.length)), bold: lead.trimEnd().length }
+}
+
+export const problemFill = (set: StepSet, i: number, draft: string): string => filledLead(set, i, draft).text
+
 export const answerText = (set: StepSet, i: number, answer: string): string =>
   set.label ? `${stepNumber(set, i)}: ${answer}` : `${set.title ? `${set.title}, step` : 'Step'} ${i + 1}: ${answer}`
 
@@ -213,9 +233,13 @@ const drawTitle = ({ Box, Text }: ElementTable, style: Style, title: string, spa
   }
 }
 
-export type StatusButton = (mark: string, key: string, face: RenderElement) => RenderElement
+export type StepProblem = { step: string; fill: (draft: string) => ProblemFill }
 
-export type StepTools = CardTools & { status: StatusButton; statuses: Readonly<Record<string, Verdict>> }
+export type StatusButton = (mark: string, key: string, face: RenderElement, problem: StepProblem) => RenderElement
+
+export type ProblemButton = (key: string, face: RenderElement, problem: StepProblem) => RenderElement
+
+export type StepTools = CardTools & { status: StatusButton; problem: ProblemButton; statuses: Readonly<Record<string, Verdict>> }
 
 export const nextStatus = (status: Verdict | undefined): Verdict | undefined => (status === undefined ? 'passed' : status === 'passed' ? 'failed' : undefined)
 
@@ -223,27 +247,91 @@ export const cycled = (record: Readonly<Record<string, Verdict>>, key: string): 
 
 export const STATUS_GLYPH = { none: '○', passed: '✓', failed: '✗' } as const
 
+const MARK_CELLS: Record<StepsMarkerWidth, (glyph: string) => string> = { three: tap, two: glyph => `${glyph} `, one: glyph => glyph }
+
+const markText = (style: Style, glyph: string): string => MARK_CELLS[style.stepsMarkerWidth](glyph)
+
 export const statusFace = ({ Text }: ElementTable, style: Style, status: Verdict | undefined): RenderElement => {
-  if (status === undefined) return <Text dimColor>{tap(STATUS_GLYPH.none)}</Text>
-  return <Text bold color={status === 'passed' ? style.theme.diffAdded : style.theme.diffRemoved}>{tap(STATUS_GLYPH[status])}</Text>
+  if (status === undefined) return <Text dimColor>{markText(style, STATUS_GLYPH.none)}</Text>
+  return <Text bold color={status === 'passed' ? style.theme.diffAdded : style.theme.diffRemoved}>{markText(style, STATUS_GLYPH[status])}</Text>
 }
+
+const PROBLEM_GLYPH = '✎'
+
+const problemFace = ({ Text }: ElementTable, style: Style): RenderElement => <Text dimColor>{markText(style, PROBLEM_GLYPH)}</Text>
 
 const OPENED = '+'
 
+const markColumn = (style: Style, numbers: readonly string[], opens: boolean, failing: boolean): number => {
+  const status = width(markText(style, STATUS_GLYPH.none))
+  const problem = width(markText(style, PROBLEM_GLYPH))
+  const opened = opens ? width(OPENED) : 0
+  const row = { beside: status + problem + opened, under: Math.max(status + opened, problem), corner: status + opened, onFail: status + (failing ? problem : 0) + opened }
+  return Math.max(...numbers.map(width), row[style.stepsProblem])
+}
+
 type StepDrawing = { el: ElementTable; style: Style; set: StepSet; tools: StepTools; key: string; paint: Painted; cell: number }
+
+export const statusKey = (scope: string, key: string, i: number): string => `${scope}${key}.status${i}`
+
+const problemOf = (set: StepSet, i: number): StepProblem => ({ step: stepNumber(set, i), fill: (draft: string) => filledLead(set, i, draft) })
+
+const problemButton = (d: StepDrawing, i: number): RenderElement => d.tools.problem(`${d.key}.problem${i}`, problemFace(d.el, d.style), problemOf(d.set, i))
+
+const problemBeside = (style: Style, status: Verdict | undefined): boolean => style.stepsProblem === 'beside' || (style.stepsProblem === 'onFail' && status === 'failed')
 
 const numberColumn = (d: StepDrawing, e: CardEntry, i: number): RenderElement => {
   const { Box, Text } = d.el
-  const mark = `${d.tools.scope}${d.key}.status${i}`
+  const mark = statusKey(d.tools.scope, d.key, i)
   const status = d.tools.statuses[mark]
   const opened = e.opens === undefined ? null : <Text key="opened" bold color={d.paint(e.opens.name)}>{OPENED}</Text>
   return (
     <Box key="number" width={d.cell} flexShrink={0} flexDirection="column" paddingTop={1}>
       <Text key="n" bold wrap="truncate" color={accentOf(d.style)}>{stepNumber(d.set, i)}</Text>
       <Box key="s" flexDirection="row">
-        {d.tools.status(mark, `${d.key}.status${i}`, statusFace(d.el, d.style, status))}
+        {d.tools.status(mark, `${d.key}.status${i}`, statusFace(d.el, d.style, status), problemOf(d.set, i))}
+        {problemBeside(d.style, status) ? problemButton(d, i) : null}
         {opened}
       </Box>
+      {d.style.stepsProblem === 'under' ? <Box key="p" flexDirection="row">{problemButton(d, i)}</Box> : null}
+    </Box>
+  )
+}
+
+const CORNER_SLOT = width(cardGlyph(PROBLEM_GLYPH))
+
+type Pads = { lead: number; trail: number }
+
+const checkedPads = (pads: Record<StepsMarkerWidth, Pads>): Record<StepsMarkerWidth, Pads> => {
+  for (const [cells, pad] of Object.entries(pads) as [StepsMarkerWidth, Pads][]) {
+    const drawn = pad.lead + width(MARK_CELLS[cells](PROBLEM_GLYPH)) + pad.trail
+    if (drawn !== CORNER_SLOT) throw new Error(`The corner ✎ pads for stepsMarkerWidth ${cells} draw ${drawn} cells, not the ${CORNER_SLOT} of a card icon`)
+  }
+  return pads
+}
+
+const CORNER_PADS = checkedPads({ three: { lead: 0, trail: 0 }, two: { lead: 1, trail: 0 }, one: { lead: 1, trail: 1 } })
+
+const cornerSlot = (d: StepDrawing, i: number): RenderElement => {
+  const { Box, Text } = d.el
+  const { lead, trail } = CORNER_PADS[d.style.stepsMarkerWidth]
+  return (
+    <Box key={`${d.key}.corner${i}`} flexDirection="row" flexShrink={0} width={CORNER_SLOT}>
+      {lead ? <Text key="lead">{' '.repeat(lead)}</Text> : null}
+      {problemButton(d, i)}
+      {trail ? <Text key="trail">{' '.repeat(trail)}</Text> : null}
+    </Box>
+  )
+}
+
+const cardBody = (d: StepDrawing, entry: RenderElement, i: number, bodyWidth: number): RenderElement => {
+  const { Box } = d.el
+  const frame = { width: bodyWidth, borderStyle: 'round', borderColor: d.style.theme.codeComment, paddingX: 1 } as const
+  if (d.style.stepsProblem !== 'corner') return <Box {...frame} flexDirection="column">{entry}</Box>
+  return (
+    <Box {...frame} flexDirection="row">
+      <Box key="entry" flexGrow={1} flexShrink={1} flexDirection="column">{entry}</Box>
+      {cornerSlot(d, i)}
     </Box>
   )
 }
@@ -252,19 +340,20 @@ export const drawSteps = (el: ElementTable, style: Style, set: StepSet, tools: S
   const { Box } = el
   const cards = set.steps.map(stepCard)
   const paint = paintPlaces(style, cards, tools.places)
-  const mark = width(OPENED)
-  const cell = Math.max(...set.steps.map((_, i) => width(stepNumber(set, i))), width(tap(STATUS_GLYPH.none)) + (cards.some(e => e.opens) ? mark : 0))
+  const failing = set.steps.some((_, i) => tools.statuses[statusKey(tools.scope, key, i)] === 'failed')
+  const cell = markColumn(style, set.steps.map((_, i) => stepNumber(set, i)), cards.some(e => e.opens), failing)
   const d: StepDrawing = { el, style, set, tools, key, paint, cell }
   const beside = cell + GAPS
+  const corner = style.stepsProblem === 'corner' ? CORNER_SLOT : 0
   const card = (e: CardEntry, i: number) => {
     const badgeWidth = badgeWidthOf(style, e)
     const runs = runnable(e) !== undefined
-    const room = textRoom(style, span - FRAME - beside, badgeWidth, buttonsWidth(style, [e.kind], runs))
+    const room = textRoom(style, span - FRAME - beside - corner, badgeWidth, buttonsWidth(style, [e.kind], runs))
     const entry = drawEntry(el, style, e, tools, { key, i, foldId: `${tools.scope}${key}.${i}`, room, badgeWidth, runs, paint, reply: answer => answerText(set, i, answer) })
     return (
       <Box key={`c${i}`} flexDirection="row" columnGap={GAPS}>
         {numberColumn(d, e, i)}
-        <Box width={span - beside} borderStyle="round" borderColor={style.theme.codeComment} paddingX={1} flexDirection="column">{entry}</Box>
+        {cardBody(d, entry, i, span - beside)}
       </Box>
     )
   }

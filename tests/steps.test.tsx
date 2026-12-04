@@ -1,11 +1,13 @@
 import type { SessionMessage } from 'claude-code'
+import type { TestBody } from 'claude-code/testing'
 import { expect, test } from 'claude-code/testing'
 
 import { HANDOFF_TOOL } from '../hooks/handoff'
 import type { Places } from '../hooks/places'
 import { headingColor, width } from '../hooks/render'
-import { STEPS_SAMPLE, STEPS_TOOL, answerText, stepsResult, toolSteps } from '../hooks/steps'
-import { PLACE_STYLES, STEPS_TITLES, resolveStyle } from '../hooks/theme'
+import { STEPS_SAMPLE, STEPS_TOOL, answerText, problemFill, problemLead, stepsResult, toolSteps } from '../hooks/steps'
+import type { StepsMarkerWidth, StepsProblem } from '../hooks/theme'
+import { PLACE_STYLES, STEPS_MARKER_WIDTHS, STEPS_PROBLEMS, STEPS_TITLES, resolveStyle } from '../hooks/theme'
 import { labelled } from './buttons'
 import { recordCopies, recordToasts } from './clipboard-env'
 import { DEFAULTS } from './manifest-defaults'
@@ -138,6 +140,36 @@ test('a drawn steps call with a tell step at a named place is refused, and its r
   await ui.unmount()
 })
 
+const problemPrompt = (on: Parameters<TestBody>[1], start: string) => {
+  let draft = start
+  const filled: { text: string; mode?: string; bold?: number }[] = []
+  on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }) as never)
+  on('prompt.fill', (_$, e) => {
+    draft = e.text
+    filled.push({ text: e.text, ...(e.mode ? { mode: e.mode } : {}), ...(e.decorations?.[0] ? { bold: e.decorations[0].end } : {}) })
+    return { isFilled: true } as never
+  })
+  return filled
+}
+
+const LEAD_1 = 'Problem with step 2.1 of Test #2 (Do in Shell #2): '
+
+const LEAD_2 = 'Problem with step 2.2 of Test #2 (Terminal in Shell #2): '
+
+const LEAD_3 = 'Problem with step 2.3 of Test #2 (Claude Command in Session #2): '
+
+const LEAD_5 = 'Problem with step 2.5 of Test #2 (Do in Shell #3): '
+
+test('the problem lead names the step, its set by the title up to its colon, its kind and its place; a lead of the same set at the head of the draft is swapped, any other text kept', () => {
+  expect(problemLead(SAMPLE, 2)).toBe(LEAD_3)
+  expect(problemLead({ steps: SAMPLE.steps }, 2)).toBe('Problem with step 3 of the steps set (Claude Command in Session #2): ')
+  expect(problemLead({ title: 'Setup', steps: SAMPLE.steps }, 6)).toBe('Problem with step 7 of Setup (Tell me in this session): ')
+  expect(problemFill(SAMPLE, 4, `${LEAD_3}it hangs`)).toBe(`${LEAD_5}it hangs`)
+  expect(problemFill(SAMPLE, 4, '2.3: it hangs')).toBe(`${LEAD_5}2.3: it hangs`)
+  expect(problemFill(SAMPLE, 0, '')).toBe(LEAD_1)
+  expect(() => problemLead(SAMPLE, 7)).toThrow('The steps set has no step 8')
+})
+
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface}: every step is numbered with the set label, its badge line names its place, and a + beside the marker marks a step that opens one`, async $ => {
     const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
@@ -165,21 +197,61 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
     const boxes = await ui.findAll({ type: 'Box' })
     expect(boxes.some(box => box.props.paddingLeft === 2)).toBe(true)
-    expect(boxes.filter(box => box.props.width === 80 - ' ○ +'.length - 2 && box.props.borderStyle === 'round')).toHaveLength(7)
+    expect(boxes.filter(box => box.props.width === 80 - '2.1'.length - 2 && box.props.borderStyle === 'round')).toHaveLength(7)
     await ui.unmount()
   })
 
-  test(`${surface}: the marker under a step number is a three-cell button and cycles not done, done, failed, not done`, async $ => {
+  test(`${surface}: the marker under a step number is a two-cell button and cycles not done, done, failed, not done`, async $ => {
     const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
-    expect(await ui.findAll({ type: 'Text', text: /^ ○ $/ })).toHaveLength(7)
-    expect(width((await ui.find({ key: 'st-1.status0' }))?.text ?? '')).toBe(3)
+    expect(await ui.findAll({ type: 'Text', text: /^○ $/ })).toHaveLength(7)
+    expect(width((await ui.find({ key: 'st-1.status0' }))?.text ?? '')).toBe(2)
     await ui.press({ key: 'st-1.status0' })
-    expect(await ui.findAll({ type: 'Text', text: /^ ✓ $/ })).toHaveLength(1)
+    expect(await ui.findAll({ type: 'Text', text: /^✓ $/ })).toHaveLength(1)
     await ui.press({ key: 'st-1.status0' })
-    expect(await ui.findAll({ type: 'Text', text: /^ ✗ $/ })).toHaveLength(1)
-    expect(width((await ui.find({ key: 'st-1.status0' }))?.text ?? '')).toBe(3)
+    expect(await ui.findAll({ type: 'Text', text: /^✗ $/ })).toHaveLength(1)
+    expect(width((await ui.find({ key: 'st-1.status0' }))?.text ?? '')).toBe(2)
     await ui.press({ key: 'st-1.status0' })
-    expect(await ui.findAll({ type: 'Text', text: /^ ○ $/ })).toHaveLength(7)
+    expect(await ui.findAll({ type: 'Text', text: /^○ $/ })).toHaveLength(7)
+    await ui.unmount()
+  })
+
+  test(`${surface}: ✎ at each card's top-right is a two-cell button that puts the step's lead at the head of the prompt, keeping the draft after it`, async ($, on) => {
+    const filled = problemPrompt(on, 'B2 was slow')
+    const toasts = recordToasts(on)
+    const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
+    expect(await ui.findAll({ type: 'Text', text: /^✎ $/ })).toHaveLength(7)
+    expect(width((await ui.find({ key: 'st-1.problem2' }))?.text ?? '')).toBe(2)
+    await ui.press({ key: 'st-1.problem2' })
+    await ui.press({ key: 'st-1.problem4' })
+    expect(filled).toEqual([
+      { text: `${LEAD_3}B2 was slow`, mode: 'replace', bold: LEAD_3.trimEnd().length },
+      { text: `${LEAD_5}B2 was slow`, mode: 'replace', bold: LEAD_5.trimEnd().length },
+    ])
+    expect(toasts).toEqual(['Describe the problem with step 2.3 after its lead in the prompt, Enter sends it', 'Describe the problem with step 2.5 after its lead in the prompt, Enter sends it'])
+    await ui.unmount()
+  })
+
+  test(`${surface}: marking a step ✗ fills the prompt as ✎ does; ✓ and ○ leave the prompt alone`, async ($, on) => {
+    const filled = problemPrompt(on, '')
+    const toasts = recordToasts(on)
+    const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
+    await ui.press({ key: 'st-1.status1' })
+    expect(filled).toEqual([])
+    await ui.press({ key: 'st-1.status1' })
+    expect(filled).toEqual([{ text: LEAD_2, mode: 'replace', bold: LEAD_2.trimEnd().length }])
+    expect(toasts).toEqual(['Describe the problem with step 2.2 after its lead in the prompt, Enter sends it'])
+    await ui.press({ key: 'st-1.status1' })
+    expect(filled).toHaveLength(1)
+    await ui.unmount()
+  })
+
+  test(`${surface}: without a set label or title the problem lead names the step number and the steps set`, async ($, on) => {
+    const filled = problemPrompt(on, '')
+    recordToasts(on)
+    const ui = await $.ui.mount(stepsRow({ steps: [{ kind: 'do', text: 'Open the pane', where: 'here' }, { kind: 'check', text: 'It opens', where: 'here' }] }, surface) as never)
+    await ui.press({ key: 'st-1.problem1' })
+    const lead = 'Problem with step 2 of the steps set (Check in this session): '
+    expect(filled).toEqual([{ text: lead, mode: 'replace', bold: lead.trimEnd().length }])
     await ui.unmount()
   })
 
@@ -207,6 +279,54 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(copies).toEqual(['/reload-plugins'])
     await ui.unmount()
   })
+}
+
+const glyphGaps = (row: string): number[] => {
+  const at = [...row].flatMap((c, n) => (c === ' ' ? [] : [n]))
+  return at.slice(1).map((n, k) => n - at[k]! - 1)
+}
+
+for (const cells of STEPS_MARKER_WIDTHS) {
+  test(`stepsMarkerWidth ${cells}: the corner ✎ keeps the head icons' spacing, ? ⧉ ✎ equally apart on a command card, and sits in the same corner column on every card`, { options: { stepsProblem: 'corner', stepsMarkerWidth: cells } }, async $ => {
+    const ui = await $.ui.mount(stepsRow(SAMPLE, 'terminal') as never)
+    const text = async (key: string) => (await ui.find({ key }))?.text ?? ''
+    const head = `${await text('st-1.ask2')}${await text('st-1.copy2')}${await text('st-1.corner2')}`
+    expect(head).toBe(' ?  ⧉  ✎ ')
+    expect(glyphGaps(head)).toEqual([2, 2])
+    expect(await text('st-1.corner0')).toBe(' ✎ ')
+    expect(width(await text('st-1.problem2'))).toBe(cells === 'three' ? 3 : cells === 'two' ? 2 : 1)
+    await ui.unmount()
+  })
+}
+
+const COLUMN: Record<StepsProblem, Record<StepsMarkerWidth, [number, number]>> = {
+  beside: { three: [7, 7], two: [5, 5], one: [3, 3] },
+  under: { three: [4, 4], two: [3, 3], one: [3, 3] },
+  corner: { three: [4, 4], two: [3, 3], one: [3, 3] },
+  onFail: { three: [4, 7], two: [3, 5], one: [3, 3] },
+}
+
+for (const problem of STEPS_PROBLEMS) {
+  for (const cells of STEPS_MARKER_WIDTHS) {
+    test(`stepsProblem ${problem}, stepsMarkerWidth ${cells}: the number column is as narrow as its marks allow, every card starts at one column, and ✎ fills the prompt`, { options: { proseCap: true, proseWidth: '80', stepsProblem: problem, stepsMarkerWidth: cells } }, async ($, on) => {
+      const filled = problemPrompt(on, '')
+      recordToasts(on)
+      const ui = await $.ui.mount(stepsRow(SAMPLE, 'terminal') as never)
+      const [before, after] = COLUMN[problem][cells]
+      const problems = async () => (await Promise.all([0, 1, 2, 3, 4, 5, 6].map(i => ui.find({ key: `st-1.problem${i}` })))).filter(Boolean).length
+      const cards = async () => (await ui.findAll({ type: 'Box' })).filter(box => box.props.borderStyle === 'round').map(box => box.props.width)
+      expect(await cards()).toEqual(Array(7).fill(80 - before - 2))
+      expect(width((await ui.find({ key: 'st-1.status0' }))?.text ?? '')).toBe(cells === 'three' ? 3 : cells === 'two' ? 2 : 1)
+      expect(await problems()).toBe(problem === 'onFail' ? 0 : 7)
+      await ui.press({ key: 'st-1.status2' })
+      await ui.press({ key: 'st-1.status2' })
+      expect(await cards()).toEqual(Array(7).fill(80 - after - 2))
+      expect(await problems()).toBe(problem === 'onFail' ? 1 : 7)
+      await ui.press({ key: 'st-1.problem2' })
+      expect(filled.map(f => f.text)).toEqual([LEAD_3, LEAD_3])
+      await ui.unmount()
+    })
+  }
 }
 
 for (const title of STEPS_TITLES) {

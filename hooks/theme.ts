@@ -16,6 +16,14 @@ export const STEPS_TITLES = ['strip', 'tint', 'rule'] as const
 
 export type StepsTitle = (typeof STEPS_TITLES)[number]
 
+export const STEPS_PROBLEMS = ['beside', 'under', 'corner', 'onFail'] as const
+
+export type StepsProblem = (typeof STEPS_PROBLEMS)[number]
+
+export const STEPS_MARKER_WIDTHS = ['three', 'two', 'one'] as const
+
+export type StepsMarkerWidth = (typeof STEPS_MARKER_WIDTHS)[number]
+
 export const PLACE_STYLES = ['underline', 'chip', 'tint', 'text'] as const
 
 export type PlaceStyle = (typeof PLACE_STYLES)[number]
@@ -99,6 +107,8 @@ export type Style = {
   handoffFold: number | null
   steps: boolean
   stepsTitle: StepsTitle
+  stepsProblem: StepsProblem
+  stepsMarkerWidth: StepsMarkerWidth
   placeStyle: PlaceStyle
   drafts: boolean
   copyIcon: string
@@ -144,7 +154,7 @@ export const RANDOM_THEMES: readonly string[] = PRESET_NAMES.filter(t => !/latte
 
 export const FORK_OPTIONS = [
   'diffWidth', 'diffFold', 'diffTint', 'diffWordTint', 'proseCap', 'toolWidth', 'diffToggle', 'stepMark', 'editErrors', 'editRow', 'createdStyle',
-  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'steps', 'stepsTitle', 'placeStyle', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'listIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
+  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'steps', 'stepsTitle', 'stepsProblem', 'stepsMarkerWidth', 'placeStyle', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'listIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
   'releaseNotes', 'notesTerms', 'notesHidden', 'notesPlatforms', 'notesCommandColor', 'notesKind', 'notesTagStyle', 'notesAdded', 'notesSmallTags', 'notesPlatformMark', 'notesWidth', 'notesAsk',
 ] as const
 
@@ -351,6 +361,8 @@ export const resolveStyle = (options: PluginOptions): Style => {
     handoffFold: foldLines(options, 'handoffFold'),
     steps: flag(options, 'steps'),
     stepsTitle: choice(options, 'stepsTitle', STEPS_TITLES),
+    stepsProblem: choice(options, 'stepsProblem', STEPS_PROBLEMS),
+    stepsMarkerWidth: choice(options, 'stepsMarkerWidth', STEPS_MARKER_WIDTHS),
     placeStyle: choice(options, 'placeStyle', PLACE_STYLES),
     drafts: flag(options, 'drafts'),
     copyIcon: glyph(options, 'copyIcon'),

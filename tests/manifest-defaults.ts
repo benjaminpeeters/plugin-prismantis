@@ -79,6 +79,8 @@ export const DEFAULTS: PluginOptions = {
   handoffFold: "4",
   steps: true,
   stepsTitle: "strip",
+  stepsProblem: "corner",
+  stepsMarkerWidth: "two",
   placeStyle: "underline",
   handoffBand: true,
   drafts: true,

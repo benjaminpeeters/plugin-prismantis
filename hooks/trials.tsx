@@ -298,6 +298,8 @@ export const DECIDED: readonly Decision[] = checkedDecisions([
   { feature: 'notes', variable: 'notesKind', pick: 'glyph-column', decided: '2026-12-04' },
   { feature: 'notes', variable: 'notesAsk', pick: 'edge', decided: '2026-12-04' },
   { feature: 'notes', variable: 'notesWidth', pick: 'text', decided: '2026-12-04' },
+  { feature: 'steps', variable: 'stepsProblem', pick: 'corner', decided: '2026-12-04' },
+  { feature: 'steps', variable: 'stepsMarkerWidth', pick: 'two', decided: '2026-12-04' },
 ])
 
 const refuseDecided = (feature: TrialSpec): void => {

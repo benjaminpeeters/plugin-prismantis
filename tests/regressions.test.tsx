@@ -378,7 +378,7 @@ test('the help screen shows every element prismantis draws', async () => {
   expect(showcaseText([])).toContain('a ≡ (`listIcon`) beside it that opens the list of their commands')
   expect(showcaseText([])).toContain('Every card says where it happens, in its badge line: this session, or a place by the name a card gave it')
   expect(showcaseText([])).toContain('`placeStyle` underlines the name, puts it on a chip or a tinted chip, or draws it in bold')
-  expect(showcaseText([])).toContain('Each step has a ○ under its number: a click marks it ✓ done, again ✗ failed, again not done; a + beside it, in the place\'s color, marks a step that opens a new place.')
+  expect(showcaseText([])).toContain("Each step has a ○ under its number: a click marks it ✓ done, again ✗ failed, again not done; a + beside it, in the place's color, marks a step that opens a new place. The ✎ at the card's top-right, or marking the step ✗, puts `Problem with step 2.3 of Test #2 (Claude Command in Session #2): ` at the head of your prompt to describe the problem, your draft kept after it; `stepsProblem` moves the ✎ and `stepsMarkerWidth` sets how many cells both marks take; `/prismantis setup problems` and `/prismantis setup marks` draw each.")
   expect(showcaseText([])).toContain('Claude calls the `steps` tool: numbered step cards under the set\'s title (2.1, 2.2)')
   expect(showcaseText([])).toContain('A command step is the same card as a hand-off.')
   expect(showcaseText([])).toContain('The tools refuse a place nothing opened, a vague name such as another session, and a terminal command in this session.')

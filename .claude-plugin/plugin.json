@@ -553,6 +553,20 @@
       "default": "strip",
       "options": ["strip", "tint", "rule"]
     },
+    "stepsProblem": {
+      "type": "string",
+      "title": "Step problem button",
+      "description": "Where the ✎ of a step card goes; a click on it, or marking the step ✗, puts a lead naming the step, its set, kind and place (Problem with step 2.3 of Test #2 (Claude Command in Session #2): ) at the head of the prompt to describe a problem. beside: right of the step's ○ marker. under: on the line under the ○. corner: at the card's top-right, beside its ? and copy icons. onFail: right of the marker, shown only once the step is marked ✗. /prismantis setup problems draws each.",
+      "default": "corner",
+      "options": ["beside", "under", "corner", "onFail"]
+    },
+    "stepsMarkerWidth": {
+      "type": "string",
+      "title": "Step marker width",
+      "description": "How many terminal cells the click target of a step's ○ marker and its ✎ takes. three: the glyph with a clickable cell on each side. two: the glyph and one clickable cell after it. one: the glyph alone. The step number column is as narrow as the marks allow. /prismantis setup marks draws each.",
+      "default": "two",
+      "options": ["three", "two", "one"]
+    },
     "placeStyle": {
       "type": "string",
       "title": "Place names",

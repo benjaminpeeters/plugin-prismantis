@@ -19,8 +19,8 @@ import type { CalledCard, Handoff, HandoffCard } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawPointer, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
 import type { Opening, PlaceKind, Places } from './places'
 import type { BandSite, ContinuingStep, FoldState, RunMark, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
-import type { StepSet, StepTools } from './steps'
-import { STEPS_SAMPLE, STEPS_TOOL, STEPS_TOOL_SPEC, cycled, drawSteps, stepsOpenings, stepsResult, toolSteps } from './steps'
+import type { StepProblem, StepSet, StepTools } from './steps'
+import { STEPS_SAMPLE, STEPS_TOOL, STEPS_TOOL_SPEC, cycled, drawSteps, statusKey, stepsOpenings, stepsResult, toolSteps } from './steps'
 import type { TrialFeature, TrialShown, TrialSpec, TrialView } from './trials'
 import { CLOSE, LAST, NOTE_WORD, NOTHING_TO_CLOSE, NO_BAND, TRIAL_SHAPE, TRIAL_STATE, afterLead, bandRun, checkedTrials, checkInRun, checkSummary, closeBand, closedNote, deliverInRun, keptNotes, lastRun, legendInRun, markInRun, moveInRun, noteInRun, noteProblem, selectInRun, noTrial, noteLead, noteReply, pickInRun, pickNotes, readHead, readNote, readPicks, readTrialArgs, reopenRun, startRun, tabInRun, trialHead, trialList } from './trials'
 import type { BandActions, BandCommand, BandPress, BandView } from './trial-band'
@@ -647,15 +647,18 @@ const scrollTo = async ($: EngineInterface, requestId: string, what: string): Pr
   if (moved.deny !== undefined) $.ui.toast(`Could not jump to ${what}: ${moved.deny}`)
 }
 
-const fillPrompt = async ($: EngineInterface, text: string) => {
-  const what = text.split('\n')[0]
-  const draft = await $.prompt.read().then(
+const readDraft = ($: EngineInterface, what: string): Promise<string | undefined> =>
+  $.prompt.read().then(
     prompt => prompt.text,
     (err: unknown) => {
       $.ui.toast(`Could not read the prompt to put ${what} in it: ${reasonOf(err)}`)
       return undefined
     },
   )
+
+const fillPrompt = async ($: EngineInterface, text: string) => {
+  const what = text.split('\n')[0] ?? ''
+  const draft = await readDraft($, what)
   if (draft === undefined) return
   const filled = await $.prompt.fill(draft.trim() ? { text: `\n${text}`, mode: 'append' } : { text }).catch((err: unknown) => ({ isFilled: false, refusal: reasonOf(err) }))
   if (!filled.isFilled) $.ui.toast(`Could not put ${what} in the prompt${filled.refusal ? `: ${filled.refusal}` : ''}`)
@@ -668,13 +671,32 @@ const fillButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['re
   <el.Button key={key} variant="secondary" label={label} onPress={() => fillPrompt($, text)} />
 )
 
-const cycleStatus = ($: EngineInterface, mark: string) =>
-  update($, stepsStatus, statuses => Object.fromEntries(Object.entries(cycled(statuses, mark)).slice(-STATUSES_KEPT)))
+const fillProblem = async ($: EngineInterface, problem: StepProblem) => {
+  const draft = await readDraft($, `the lead for step ${problem.step}`)
+  if (draft === undefined) return
+  const filled = problem.fill(draft)
+  const replaced = await replacePrompt($, filled.text, filled.bold)
+  $.ui.toast(replaced.isFilled ? `Describe the problem with step ${problem.step} after its lead in the prompt, Enter sends it` : `The prompt did not take the lead for step ${problem.step}${refusalText(replaced)}`)
+}
+
+const cycleStatus = async ($: EngineInterface, mark: string, problem: StepProblem) => {
+  const statuses = await update($, stepsStatus, now => Object.fromEntries(Object.entries(cycled(now, mark)).slice(-STATUSES_KEPT)))
+  if (statuses[mark] === 'failed') await fillProblem($, problem)
+}
 
 const stepTools = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, card: HandoffCard): Promise<StepTools> => ({
   ...card,
   statuses: await read($, stepsStatus),
-  status: (mark, key, face) => <el.Button key={key} plain label="mark this step done, failed or not done" onPress={() => cycleStatus($, mark)}>{face}</el.Button>,
+  status: (mark, key, face, problem) => (
+    <el.Button key={key} plain label="mark this step done, failed or not done" onPress={() => cycleStatus($, mark, problem)}>
+      {face}
+    </el.Button>
+  ),
+  problem: (key, face, problem) => (
+    <el.Button key={key} plain label="describe a problem with this step in the prompt" onPress={() => fillProblem($, problem)}>
+      {face}
+    </el.Button>
+  ),
 })
 
 const stepsBox = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, set: StepSet, card: StepTools, key: string, columns: number): RenderElement => (
@@ -794,15 +816,9 @@ const refusalText = (replaced: Replaced): string => (replaced.isFilled || replac
 
 const fillNote = async ($: EngineInterface, feature: TrialFeature, target: string | null) => {
   const lead = noteLead(target)
-  const draft = await $.prompt.read().then(
-    prompt => afterLead(feature, prompt.text),
-    (err: unknown) => {
-      $.ui.toast(`Could not read the prompt to put ${lead.trim()} in it: ${reasonOf(err)}`)
-      return undefined
-    },
-  )
-  if (draft === undefined) return
-  const replaced = await replacePrompt($, lead + draft, lead.trimEnd().length)
+  const typed = await readDraft($, lead.trim())
+  if (typed === undefined) return
+  const replaced = await replacePrompt($, lead + afterLead(feature, typed), lead.trimEnd().length)
   $.ui.toast(replaced.isFilled ? `Write after ${lead.trim()} in the prompt: Enter keeps it, -<n> instead of a text removes note n, erasing the command cancels` : `The prompt did not take ${lead.trim()}${refusalText(replaced)}`)
 }
 
@@ -1013,8 +1029,10 @@ const setTheme = async ($: EngineInterface, picked: Picked, name: string): Promi
   return `Theme set to random: ${picked.theme} for now.\nkeep it: /prismantis theme ${picked.theme}`
 }
 
-const saveSetupPick = async ($: EngineInterface, picked: Picked, step: SetupStep, value: string): Promise<string> =>
-  step.key === 'theme' ? setTheme($, picked, value) : $.config.set({ key: `${$.plugin.name}.${step.key}`, value }).then(r => (r.deny ? `Could not save ${step.key}: ${r.deny}` : `${step.title} set to ${value}.`))
+const saveSetupPick = async ($: EngineInterface, picked: Picked, step: SetupStep, value: string): Promise<string> => {
+  const saving = step.key === 'theme' ? setTheme($, picked, value) : $.config.set({ key: `${$.plugin.name}.${step.key}`, value }).then(r => (r.deny ? `Could not save ${step.key}: ${r.deny}` : `${step.title} set to ${value}.`))
+  return saving.catch((err: unknown) => `Could not save ${step.key}: ${reasonOf(err)}`)
+}
 
 const SETUP_PANE = 'prismantis-setup'
 
@@ -1190,10 +1208,13 @@ const setupKeyboardPane = ($: EngineInterface, v: SetupView, focused: string, ra
 
 type CardState = { open: string[]; runs: Readonly<Record<string, RunMark>> }
 
-const stepsSample = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, cards: CardState, value: string, id: string, columns: number): RenderElement[] => {
+const SAMPLE_FAILED_STEP = 2
+
+const stepsSample = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, cards: CardState, value: string, id: string, columns: number, failed: boolean): RenderElement[] => {
   const drawn: Style = { ...style, copyButtons: true }
   const card = handoffCard(cardButtons($, el, drawn), detailsFold($, el, cards.open), cards.runs, `setup:${value}:`, [])
-  return [stepsBox(el, drawn, STEPS_SAMPLE, { ...card, statuses: {}, status: (_mark, key, face) => <el.Box key={key}>{face}</el.Box> }, id, columns)]
+  const statuses: Record<string, Verdict> = failed ? { [statusKey(card.scope, id, SAMPLE_FAILED_STEP)]: 'failed' } : {}
+  return [stepsBox(el, drawn, STEPS_SAMPLE, { ...card, statuses, status: (_mark, key, face) => <el.Box key={key}>{face}</el.Box>, problem: (key, face) => <el.Box key={key}>{face}</el.Box> }, id, columns)]
 }
 
 const handoffSample = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, options: PluginOptions, cards: CardState, value: string, id: string, columns: number): RenderElement[] => {
@@ -1224,8 +1245,10 @@ const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['res
     sessionTint: (style, _, id) => talkSample(el, style, [SETUP_SESSION], id, columns),
     talkMessageColor: (style, _, id) => talkSample(el, style, [SETUP_AGENT, SETUP_SESSION], id, columns),
     handoffLayout: (style, value, id) => handoffSample($, el, style, options, cards, value, id, columns),
-    stepsTitle: (style, value, id) => stepsSample($, el, style, cards, value, id, columns),
-    placeStyle: (style, value, id) => stepsSample($, el, style, cards, value, id, columns),
+    stepsTitle: (style, value, id) => stepsSample($, el, style, cards, value, id, columns, false),
+    stepsProblem: (style, value, id) => stepsSample($, el, style, cards, value, id, columns, true),
+    stepsMarkerWidth: (style, value, id) => stepsSample($, el, style, cards, value, id, columns, true),
+    placeStyle: (style, value, id) => stepsSample($, el, style, cards, value, id, columns, false),
   }
   const sample = (style: Style, value: string, id: string): RenderElement[] => samples[key]?.(style, value, id) ?? []
   const picks = found.parts.options.map(({ value, text }, i) => {
@@ -1788,7 +1811,7 @@ export const register: Register = (on, options) => {
       if (land) landSetupFocus($, land)
     }
     const base = { ...forSurface(fit(e.viewport), e.surface, await linkReach($, probes, style)), copyButtons: false, pathLinks: false }
-    const view: SetupView = { el: $.ui.resolve(e), base, options, at, step, current: currentOf(step), columns: e.props.bodyColumns, rows: e.props.scroll.bodyRows, cards: { open: await read($, unfolded), runs: await read($, handoffRuns) }, pick: value => void pickInPane($, picked, at, value, currentOf) }
+    const view: SetupView = { el: $.ui.resolve(e), base, options, at, step, current: currentOf(step), columns: e.props.bodyColumns, rows: e.props.scroll.bodyRows, cards: { open: await read($, unfolded), runs: await read($, handoffRuns) }, pick: value => void pickInPane($, picked, at, value, currentOf).catch((err: unknown) => $.ui.toast(`Setup could not finish the ${value} pick: ${reasonOf(err)}`)) }
     return setupKeyboardPane($, view, await read($, setupFocus), picked.theme)
   })
 
