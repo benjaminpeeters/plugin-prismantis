@@ -7,7 +7,7 @@ import { STEPS_TOOL } from '../hooks/steps'
 import { PRESETS, PRESET_BACKGROUNDS, PRESET_NAMES } from '../hooks/presets'
 import { contrast, previewBand, runFill, statusBand } from '../hooks/render'
 import { clockOf, windowBox } from '../hooks/runs'
-import { BACKGROUND_WRAPPER, DETACH_WRAPPER, NO_TERMINAL_WRAPPER, TERMINAL_WRAPPER, shellLine } from '../hooks/shell'
+import { BACKGROUND_WRAPPER, DETACH_WRAPPER, NO_TERMINAL_WRAPPER, TERMINAL_WRAPPER, cleanLine, shellLine } from '../hooks/shell'
 import type { RunFill } from '../hooks/theme'
 import { RUN_FILLS, resolveStyle } from '../hooks/theme'
 import { DECIDED } from '../hooks/trials'
@@ -571,6 +571,30 @@ const bgRun = async ($: Parameters<TestBody>[0], on: On) => {
 }
 
 const BG = { handoffRunBackground: true }
+
+const PALETTE = Array.from({ length: 256 }, (_, i) => `\x1b[48;5;${i}m ${String(i).padStart(3)} \x1b[0m${(i + 1) % 16 === 0 ? '\n' : ''}`).join('')
+
+const PALETTE_ROWS = Array.from({ length: 16 }, (_, row) => Array.from({ length: 16 }, (_, n) => ` ${String(row * 16 + n).padStart(3)} `).join(''))
+
+test('bg output keeps its text and drops escape sequences and control characters, so a colour table, a cursor move or a window title never reach the screen', { options: BG }, async ($, on) => {
+  expect(PALETTE.split('\n').slice(0, 16).map(cleanLine)).toEqual(PALETTE_ROWS)
+  expect(cleanLine('\x1b]0;my title\x07done \x1b[2A\x1b[10Cmoved\x1b[K')).toBe('done moved')
+  expect(cleanLine('\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ \x1bPq#0\x1b\\ok\x1b(B')).toBe('link ok')
+  expect(cleanLine('10%\r20%\r30%\r')).toBe('30%')
+  expect(cleanLine('a\tb\x07\x08c\x7f')).toBe('a       bc')
+  const clock = world(on)
+  on('process.spawn', async function* () {
+    yield { stream: 'stdout' as const, text: PALETTE }
+    yield { stream: 'stdout' as const, text: '\x1b]0;my title\x07done \x1b[2Amoved\n' }
+    return { value: { code: 0, signal: null } }
+  })
+  const ui = await $.ui.mount(row([GUM]) as never)
+  await ui.press({ key: 'hh-1.run0.background' })
+  await clock.advance(500)
+  for (const text of [PALETTE_ROWS[14]!, PALETTE_ROWS[15]!, 'done moved']) expect(await ui.find({ type: 'Text', text: new RegExp(`^${text}$`) })).toBeTruthy()
+  expect((await ui.findAll({ type: 'Text' })).some(t => /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(String(t.props.children)))).toBe(false)
+  await ui.unmount()
+})
 
 test('handoffRunLine brief, the default: the status line names no place, says when it ended, is never cut; the move buttons wrap under it when it does not fit', { options: BG }, async ($, on) => {
   const ui = await bgRun($, on)

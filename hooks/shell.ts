@@ -210,8 +210,22 @@ export const NO_PARTIAL: PartialLines = { stdout: '', stderr: '' }
 
 type Output = { output: ShellLine[]; lineCount: number }
 
+const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b[PX^_][^\x1b]*(?:\x1b\\|$)|\x1b[ -/]*[0-~]|\x1b/g
+
+const CONTROLS = /[\x00-\x08\x0a-\x1f\x7f-\x9f]/g
+
+const TAB_STOP = 8
+
+const expandTabs = (text: string): string =>
+  text.split('\t').reduce((line, part, n) => (n === 0 ? part : `${line}${' '.repeat(TAB_STOP - ([...line].length % TAB_STOP))}${part}`), '')
+
+export const cleanLine = (text: string): string => {
+  const plain = text.replace(ESCAPES, '').replace(/\r+$/, '')
+  return expandTabs((plain.split('\r').at(-1) ?? '').replace(CONTROLS, ''))
+}
+
 export const appended = <R extends Output>(run: R, lines: readonly ShellLine[]): R =>
-  lines.length ? { ...run, output: [...run.output, ...lines].slice(-OUTPUT_KEPT), lineCount: run.lineCount + lines.length } : run
+  lines.length ? { ...run, output: [...run.output, ...lines.map(line => ({ ...line, text: cleanLine(line.text) }))].slice(-OUTPUT_KEPT), lineCount: run.lineCount + lines.length } : run
 
 export const withPiece = <R extends Output>(run: R, partial: PartialLines, piece: ShellLine): { run: R; partial: PartialLines } => {
   const parts = (partial[piece.stream] + piece.text).split('\n')
