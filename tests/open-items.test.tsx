@@ -1,0 +1,117 @@
+import type { SessionMessage } from 'claude-code'
+import { expect, test } from 'claude-code/testing'
+
+import { HANDOFF_TOOL } from '../hooks/handoff'
+import { ANSWER_TOOL, MID_TURN_NOTE, NOTHING_DONE, NO_MARKS, SIDE_QUESTION_NOTE, allWaiting, answersFrom, askedIn, broughtBack, closedIds, isSetDone, restored, matchedItems, openTests, questionsIn, setName, toolAnswer, toolResolve, unknownItem, waitingCommands, withAsked, withCopied, withDismissed, withRetired } from '../hooks/open-items'
+import { STEPS_TOOL } from '../hooks/steps'
+
+const prompt = (text: string): SessionMessage => ({ role: 'user', text, toolUses: [] })
+const results = (id: string, isError = false): SessionMessage => ({ role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: id, text: 'ok', isError }] })
+const call = (id: string, tool: string, input: Record<string, unknown>, text = ''): SessionMessage => ({ role: 'assistant', text, toolUses: [{ tool_use_id: id, tool, input }] })
+const card = (command: string, kind: 'claude' | 'terminal') => ({ entries: [{ kind, where: kind === 'claude' ? 'here' : 'any terminal', command, purpose: 'A step of the work' }] })
+const answer = (question: string, summary: string) => ({ question, summary })
+
+test('the answer tool takes a question and a one-line summary of at most 60 characters, and refuses anything else with the reason', () => {
+  expect(toolAnswer(answer('what is accent?', "the theme's orange accent colour"))).toEqual({ ok: true, answer: answer('what is accent?', "the theme's orange accent colour") })
+  expect(toolAnswer({ question: 'q?' })).toEqual({ ok: false, problems: ['summary is missing or empty'] })
+  expect(toolAnswer(answer('q?', 'x'.repeat(61)))).toEqual({ ok: false, problems: ['answer.summary has 61 characters, over 60: shorten it, the full answer goes in your reply'] })
+  expect(toolAnswer(answer('q?', 'two\nlines'))).toMatchObject({ ok: false, problems: ['answer.summary is more than one line: keep it to one, the full answer goes in your reply'] })
+  expect(toolAnswer({ ...answer('q?', 'a'), extra: 1 })).toEqual({ ok: false, problems: ['extra is not a field (use question, summary)'] })
+})
+
+test('a prompt typed mid-turn always gets the mid-turn note; any other gets the side-question note only when a question sits among other content', () => {
+  expect(askedIn('also, what is accent?', true)).toEqual({ note: MID_TURN_NOTE, questions: ['also, what is accent?'] })
+  expect(askedIn('rename the option', true)).toEqual({ note: MID_TURN_NOTE, questions: [] })
+  expect(askedIn('what does this option do?', false)).toBeUndefined()
+  expect(askedIn('Test #26: tableEdge1 bold ?, checks: 1 ✓ 2 ✗', false)).toBeUndefined()
+  const results26 = 'Test #26: 1 ✓ 2 ✗\nWhat is "accent"? And what are the "Ten seconds of output…" lines?'
+  expect(askedIn(results26, false)).toEqual({ note: SIDE_QUESTION_NOTE, questions: ['What is "accent"?', 'And what are the "Ten seconds of output…" lines?'] })
+  expect(questionsIn('Is it fast? Yes. Why?')).toEqual(['Is it fast?', 'Why?'])
+})
+
+test('each answer call closes the question it names, or the oldest one asked before it when it names none; the rest are unanswered', () => {
+  const asked = withAsked(NO_MARKS, ['what is accent?', 'and the lines?']).asked
+  const messages = [prompt('Test #26 done. what is accent? and the lines?'), call('a1', ANSWER_TOOL, answer('what is accent?', "the theme's orange"))]
+  expect(answersFrom(messages, asked)).toEqual({ answers: [{ kind: 'answer', id: 'a1', question: 'what is accent?', summary: "the theme's orange", target: 'a1' }], unanswered: [{ kind: 'unanswered', id: 'q:and the lines?', question: 'and the lines?' }] })
+  const second = [messages[0]!, call('a2', ANSWER_TOOL, answer('And  the LINES?', 'purpose lines'))]
+  expect(answersFrom(second, asked).unanswered.map(u => u.question)).toEqual(['what is accent?'])
+  const unnamed = [messages[0]!, call('a3', ANSWER_TOOL, answer('the accent colour', 'the orange'))]
+  expect(answersFrom(unnamed, asked).unanswered.map(u => u.question)).toEqual(['and the lines?'])
+  const refused = [...messages, call('a2', ANSWER_TOOL, answer('and the lines?', 'purpose lines')), results('a2', true)]
+  expect(answersFrom(refused, asked).unanswered.map(u => u.question)).toEqual(['and the lines?'])
+  expect(answersFrom([prompt('no questions here')], asked)).toEqual({ answers: [], unanswered: [] })
+})
+
+test('waiting commands are every hand-off entry of any reply, less refused calls and entries run or copied through their card', () => {
+  const messages = [prompt('build it'), call('h0', HANDOFF_TOOL, card('/config', 'claude')), results('h0'), prompt('now the band'), call('h1', HANDOFF_TOOL, card('/reload-plugins', 'claude')), results('h1'), call('h2', HANDOFF_TOOL, card('ls', 'terminal')), results('h2'), call('h3', HANDOFF_TOOL, card('/x', 'claude')), results('h3', true)]
+  const groups = allWaiting(messages, { handoff: HANDOFF_TOOL })
+  expect(groups.map(u => u.id)).toEqual(['h0', 'h1', 'h2'])
+  const ids = (marks = NO_MARKS, runs = {}) => waitingCommands(groups, marks, { runs, statuses: {} }).map(i => i.id)
+  expect(ids()).toEqual(['h0.0', 'h1.0', 'h2.0'])
+  expect(ids(NO_MARKS, { 'hh0.run0': 'ran' })).toEqual(['h1.0', 'h2.0'])
+  expect(ids(NO_MARKS, { 'hh0.run0': 'failed' })).toEqual(['h0.0', 'h1.0', 'h2.0'])
+  expect(ids(withCopied(NO_MARKS, 'hh2.copy0'))).toEqual(['h0.0', 'h1.0'])
+  expect(ids(withCopied(NO_MARKS, 'hh1.all'))).toEqual(['h0.0', 'h2.0'])
+  expect(withDismissed(NO_MARKS, ['h0.0'], '/config').dismissed).toEqual(['h0.0'])
+})
+
+const set33 = { title: 'Test #33: open-items band', label: '33.', steps: [{ kind: 'claude', text: '/prismantis try answers', where: 'here' }, { kind: 'tell', text: 'Did the jump land?', where: 'here' }] }
+const set32 = { title: 'Test #32: step problem lead', label: '32.', steps: [{ kind: 'do', text: 'Open the pane', where: 'here' }, { kind: 'tell', text: 'Seen it?', where: 'here' }] }
+const TRIALS = [{ name: 'answers', title: 'Open items band' }]
+
+test('an open test set is a band item until a tell answer starts with its step label, a trial it runs sends its results, or it is dismissed', () => {
+  const opened = [prompt('go'), call('s33', STEPS_TOOL, set33), results('s33'), call('s32', STEPS_TOOL, set32), results('s32')]
+  expect(openTests(opened, STEPS_TOOL, TRIALS).map(t => [t.id, t.name, t.target])).toEqual([['s33', 'Test #33 · open-items band', 's33'], ['s32', 'Test #32 · step problem lead', 's32']])
+  expect(openTests([...opened, prompt('32.2: yes, seen')], STEPS_TOOL, TRIALS).map(t => t.id)).toEqual(['s33'])
+  expect(openTests([...opened, prompt('32.12: no')], STEPS_TOOL, TRIALS).map(t => t.id)).toEqual(['s33', 's32'])
+  expect(openTests([...opened, prompt('32.1: done')], STEPS_TOOL, TRIALS).map(t => t.id)).toEqual(['s33', 's32'])
+  const sent = prompt('<peer from prismantis> Open items band trial 4: row2, picks: row2 lead ✓, checks: toanswer ✓')
+  expect(openTests([...opened, sent], STEPS_TOOL, TRIALS).map(t => t.id)).toEqual(['s32'])
+  expect(openTests([prompt('32.2: early'), call('s32', STEPS_TOOL, set32), results('s32')], STEPS_TOOL, TRIALS).map(t => t.id)).toEqual(['s32'])
+  expect(isSetDone({ steps: [{ kind: 'tell', text: 'Ok?', where: 'here' }] }, 'Step 1: fine', TRIALS)).toBe(true)
+  expect(setName({ label: '7.', steps: [] })).toBe('steps 7.')
+})
+
+test('steps-card commands (Claude Code input, terminal, type) wait too, until run, copied or the step is marked done', () => {
+  const set = { title: 'Test #34: steps commands', label: '34.', steps: [{ kind: 'claude', text: '/reload-plugins', where: 'here' }, { kind: 'do', text: 'Open the pane', where: 'here' }, { kind: 'terminal', text: 'ls', where: 'Shell #1', opens: { name: 'Shell #1', is: 'terminal' } }, { kind: 'type', text: 'hello', where: 'here' }, { kind: 'tell', text: 'Seen it?', where: 'here' }] }
+  const groups = allWaiting([prompt('go'), call('s1', STEPS_TOOL, set), results('s1')], { handoff: HANDOFF_TOOL, steps: STEPS_TOOL })
+  const ids = (marks = NO_MARKS, done = NOTHING_DONE) => waitingCommands(groups, marks, done).map(i => i.id)
+  expect(waitingCommands(groups, NO_MARKS, NOTHING_DONE).map(i => [i.id, i.shell, i.command, i.target])).toEqual([['s1.s0', 'claude', '/reload-plugins', 's1'], ['s1.s2', 'terminal', 'ls', 's1'], ['s1.s3', 'type', 'hello', 's1']])
+  expect(ids(NO_MARKS, { runs: { 'ss1.run0': 'ran' }, statuses: {} })).toEqual(['s1.s2', 's1.s3'])
+  expect(ids(NO_MARKS, { runs: {}, statuses: { 'ss1.status2': 'passed' } })).toEqual(['s1.s0', 's1.s3'])
+  expect(ids(NO_MARKS, { runs: {}, statuses: { 'ss1.status2': 'failed' } })).toEqual(['s1.s0', 's1.s2', 's1.s3'])
+  expect(ids(withCopied(NO_MARKS, 'ss1.copy3'))).toEqual(['s1.s0', 's1.s2'])
+  expect(allWaiting([call('s1', STEPS_TOOL, set)], { handoff: HANDOFF_TOOL })).toEqual([])
+})
+
+test('the resolve tool takes an item and a one-line reason; an item names a test by label or title, a command by text or card id, a question by its text', () => {
+  expect(toolResolve({ item: '32.', reason: 'the step moved to Test #34' })).toEqual({ ok: true, resolve: { item: '32.', reason: 'the step moved to Test #34' } })
+  expect(toolResolve({ item: '32.' })).toEqual({ ok: false, problems: ['reason is missing or empty'] })
+  expect(toolResolve({ item: '32.', reason: 'x'.repeat(61) })).toEqual({ ok: false, problems: ['resolve.reason has 61 characters, over 60'] })
+  const opened = [prompt('go'), call('s32', STEPS_TOOL, set32), results('s32'), call('h1', HANDOFF_TOOL, card('/reload-plugins', 'claude')), results('h1')]
+  const items = [
+    ...openTests(opened, STEPS_TOOL, TRIALS),
+    ...waitingCommands(allWaiting(opened, { handoff: HANDOFF_TOOL }), NO_MARKS, NOTHING_DONE),
+    ...answersFrom([prompt('also: what is accent?'), call('a1', ANSWER_TOOL, answer('what is accent?', 'the orange'))], ['also: what is accent?']).answers,
+    { kind: 'unanswered' as const, id: 'q:and why?', question: 'and why?' },
+  ]
+  const ids = (name: string) => matchedItems(items, name).map(i => i.id)
+  expect(ids('32.')).toEqual(['s32'])
+  expect(ids('32')).toEqual(['s32'])
+  expect(ids('Test #32')).toEqual(['s32'])
+  expect(ids('test #32: step problem lead')).toEqual(['s32'])
+  expect(ids('/reload-plugins')).toEqual(['h1.0'])
+  expect(ids('h1')).toEqual(['h1.0'])
+  expect(ids('What is accent?')).toEqual(['a1'])
+  expect(ids('and why?')).toEqual(['q:and why?'])
+  expect(ids('3')).toEqual([])
+  expect(unknownItem('3', items)).toBe('3 names no open item of the band. Open items: test 32.; command /reload-plugins (card h1); answer to what is accent? (a1); question and why?')
+  const retired = withRetired(withDismissed(NO_MARKS, ['h1.0'], '/reload-plugins'), ['s32'], '32.')
+  expect(retired.retired).toEqual(['s32'])
+  expect(closedIds(retired)).toEqual(['h1.0', 's32'])
+  expect(closedIds(broughtBack(retired))).toEqual(['h1.0'])
+  expect(closedIds(broughtBack(broughtBack(retired)))).toEqual([])
+  expect(broughtBack(NO_MARKS)).toBe(NO_MARKS)
+  expect(closedIds(restored(retired, 'h1.0'))).toEqual(['s32'])
+  expect(restored(retired, 'h1.0').undo).toEqual([{ ids: ['s32'], label: '32.' }])
+})

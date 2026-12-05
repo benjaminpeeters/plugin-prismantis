@@ -229,7 +229,7 @@ for (const steps of [true, false]) {
     on('session.messages', () => ({ value: [] }))
     on('session.start', () => ({ cwd: '/tmp' }))
     await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
-    expect(registered.map(r => r.name)).toEqual(steps ? ['handoff', 'steps'] : ['handoff'])
+    expect(registered.map(r => r.name)).toEqual(steps ? ['handoff', 'steps', 'answer', 'resolve'] : ['handoff', 'answer', 'resolve'])
     expect(registered[0]!.description.includes(STEPS_SENTENCE)).toBe(steps)
     expect(handoffToolSpec({ steps }).description.includes(STEPS_SENTENCE)).toBe(steps)
   })
@@ -346,6 +346,7 @@ test(`purpose, expect, failure and warning are refused past ${SHORT_LINE} charac
 })
 
 test('a handoff tool call is answered by prismantis, checking places against earlier calls; a bad one is refused with what to fix', async ($, on) => {
+  mock.clock(on, { now: new Date(2026, 11, 4, 16, 0).getTime() })
   on('session.messages', () => ({ value: [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 'h-0', tool: HANDOFF_TOOL, input: { entries: [INSTALL] } }] }] }) as never)
   const done = await $.tool.call({ tool: HANDOFF_TOOL, tool_use_id: 'h-1', entries: [RELOAD, { ...INSTALL, opens: undefined }] } as never)
   expect(done.deny).toBeUndefined()

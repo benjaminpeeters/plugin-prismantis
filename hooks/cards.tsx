@@ -195,6 +195,10 @@ export const markCell = ({ Box, Text }: ElementTable, style: Style, mark: RunMar
 
 export const runMark = (scope: string, key: string, i: number): string => `${scope}${key}.run${i}`
 
+export const copyMark = (key: string, i: number): string => `${key}.copy${i}`
+
+export const copyAllMark = (key: string): string => `${key}.all`
+
 export const runCellWidth = (style: Style): number => MARK_WIDTH + width(cardGlyph(style.runIcon))
 
 export const buttonsWidth = (style: Style, kinds: readonly CardKind[], runs: boolean): number => {
@@ -221,7 +225,7 @@ const drawButtons = (el: ElementTable, e: CardEntry, tools: CardTools, frame: En
     <Box key="buttons" flexShrink={0} flexDirection="row">
       {run.cell}
       {isCommand(e.kind) ? tools.ask(e.text, `${frame.key}.ask${frame.i}`) : null}
-      {tools.copy(e.text, `${frame.key}.copy${frame.i}`)}
+      {tools.copy(e.text, copyMark(frame.key, frame.i))}
     </Box>
   )
 }

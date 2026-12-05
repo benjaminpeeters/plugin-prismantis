@@ -42,10 +42,27 @@ export type TrialRun = {
 }
 
 export type TrialState = { runs: TrialRun[]; band: number | null }
-
 export type ContinuingStep = { turnId: string; index: number; at: number; end?: number }
 
-export type HandoffFlow = { continued: Record<string, true>; ends: Record<string, { id: string; input: unknown }[]>; mixed: Record<string, true> }
+export type HandoffFlow = { continued: Record<string, true>; mixed: Record<string, true> }
+
+export type Removal = { ids: string[]; label: string }
+
+export type OpenMarks = { copied: string[]; dismissed: string[]; retired: string[]; undo: Removal[]; asked: string[]; more: boolean }
+
+export type AnswerItem = { kind: 'answer'; id: string; question: string; summary: string; target: string }
+
+export type UnansweredItem = { kind: 'unanswered'; id: string; question: string }
+
+export type CommandShell = 'claude' | 'terminal' | 'type'
+
+export type CommandItem = { kind: 'command'; id: string; shell: CommandShell; command: string; target: string; copyKey: string; allKey: string | undefined; runKey: string; statusKey: string | undefined }
+
+export type TestItem = { kind: 'test'; id: string; name: string; label: string | undefined; title: string | undefined; target: string }
+
+export type OpenItem = AnswerItem | UnansweredItem | TestItem | CommandItem
+
+export type OpenFound = { answers: AnswerItem[]; unanswered: UnansweredItem[]; tests: TestItem[]; commands: CommandItem[]; stamps: Record<string, number> }
 
 export type ShellRunner = 'pane' | 'tab' | 'window' | 'background' | 'custom'
 
@@ -92,6 +109,8 @@ declare module 'claude-code' {
       notesPicked: Record<string, string>
       notesFolds: Record<string, FoldState>
       shellRuns: Record<string, ShellRun[]>
+      openMarks: Shaped<OpenMarks>
+      openFound: OpenFound
       sent: { text: string; at: number }[]
       turnEnds: { durationMs: number; at: number }[]
       replies: { durationMs: number; at: number; text: string }[]

@@ -106,6 +106,14 @@ test('a spec is refused for a variable name that is not letters only, a doubled 
   expect(() => checkedSpec({ ...SPEC, checks: [{ id: 'mark', text: 'clash' }] })).toThrow("The cards trial's check id mark is also a variable name")
 })
 
+test('a trial with only checks left is accepted and opens on its checks tab; one with neither variables nor checks is refused', () => {
+  const checksOnly = { ...SPEC, variables: [] }
+  expect(checkedSpec(checksOnly)).toBe(checksOnly)
+  expect(bandRun(startRun(TRIAL_STATE, checksOnly, {}, null))!.view.tab).toBe('checks')
+  expect(bandRun(startRun(TRIAL_STATE, SPEC, {}, null))!.view.tab).toBe('looks')
+  expect(() => checkedSpec({ ...SPEC, variables: [], checks: [] })).toThrow('The cards trial has no variables and no checks')
+})
+
 test('the list names every variable and option, option 1 marked as the baseline', () => {
   const list = trialList(SPEC)
   for (const word of ['edge1', 'edge2', 'mark1', 'mark2', 'mark3']) expect(list).toContain(`\`/prismantis try cards ${word}\``)

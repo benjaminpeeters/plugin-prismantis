@@ -26,6 +26,10 @@ export const STEPS_MARKER_WIDTHS = ['three', 'two', 'one'] as const
 
 export type StepsMarkerWidth = (typeof STEPS_MARKER_WIDTHS)[number]
 
+export const OPEN_ITEMS_TIMES = ['right', 'elapsed', 'clock', 'both'] as const
+
+export type OpenItemsTime = (typeof OPEN_ITEMS_TIMES)[number]
+
 export const PLACE_STYLES = ['underline', 'chip', 'tint', 'text'] as const
 
 export type PlaceStyle = (typeof PLACE_STYLES)[number]
@@ -169,13 +173,13 @@ export type Style = {
   stepsTitle: StepsTitle
   stepsProblem: StepsProblem
   stepsMarkerWidth: StepsMarkerWidth
+  openItemsTime: OpenItemsTime
   placeStyle: PlaceStyle
   handoffRun: HandoffRun
   drafts: boolean
   copyIcon: string
   runIcon: string
   explainIcon: string
-  listIcon: string
   replyIcon: string
   thinkingIcon: string
   toolIcon: string
@@ -215,7 +219,7 @@ export const RANDOM_THEMES: readonly string[] = PRESET_NAMES.filter(t => !/latte
 
 export const FORK_OPTIONS = [
   'diffWidth', 'diffFold', 'diffTint', 'diffWordTint', 'proseCap', 'toolWidth', 'diffToggle', 'stepMark', 'editErrors', 'editRow', 'createdStyle',
-  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'handoffRunPane', 'handoffRunTab', 'handoffRunWindow', 'handoffRunBackground', 'handoffRunCommand', 'handoffRunName', 'handoffRunLook', 'handoffRunFrameShape', 'handoffRunFrameColor', 'handoffRunFill', 'handoffRunNumbers', 'handoffRunStatus', 'handoffRunLine', 'handoffRunPlaceMark', 'handoffRunMore', 'handoffRunMoves', 'handoffRunMoveGlyphs', 'handoffRunMoveWords', 'handoffRunClick', 'handoffRunPaneClose', 'steps', 'stepsTitle', 'stepsProblem', 'stepsMarkerWidth', 'placeStyle', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'listIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
+  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'handoffRunPane', 'handoffRunTab', 'handoffRunWindow', 'handoffRunBackground', 'handoffRunCommand', 'handoffRunName', 'handoffRunLook', 'handoffRunFrameShape', 'handoffRunFrameColor', 'handoffRunFill', 'handoffRunNumbers', 'handoffRunStatus', 'handoffRunLine', 'handoffRunPlaceMark', 'handoffRunMore', 'handoffRunMoves', 'handoffRunMoveGlyphs', 'handoffRunMoveWords', 'handoffRunClick', 'handoffRunPaneClose', 'steps', 'stepsTitle', 'stepsProblem', 'stepsMarkerWidth', 'openItemsTime', 'placeStyle', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
   'releaseNotes', 'notesTerms', 'notesHidden', 'notesPlatforms', 'notesCommandColor', 'notesKind', 'notesTagStyle', 'notesAdded', 'notesSmallTags', 'notesPlatformMark', 'notesWidth', 'notesAsk',
 ] as const
 
@@ -453,13 +457,13 @@ export const resolveStyle = (options: PluginOptions): Style => {
     stepsTitle: choice(options, 'stepsTitle', STEPS_TITLES),
     stepsProblem: choice(options, 'stepsProblem', STEPS_PROBLEMS),
     stepsMarkerWidth: choice(options, 'stepsMarkerWidth', STEPS_MARKER_WIDTHS),
+    openItemsTime: choice(options, 'openItemsTime', OPEN_ITEMS_TIMES),
     placeStyle: choice(options, 'placeStyle', PLACE_STYLES),
     handoffRun: handoffRun(options),
     drafts: flag(options, 'drafts'),
     copyIcon: glyph(options, 'copyIcon'),
     runIcon: glyph(options, 'runIcon'),
     explainIcon: glyph(options, 'explainIcon'),
-    listIcon: glyph(options, 'listIcon'),
     replyIcon: glyph(options, 'replyIcon'),
     thinkingIcon: glyph(options, 'thinkingIcon'),
     toolIcon: glyph(options, 'toolIcon'),

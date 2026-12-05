@@ -567,6 +567,13 @@
       "default": "two",
       "options": ["three", "two", "one"]
     },
+    "openItemsTime": {
+      "type": "string",
+      "title": "Open items time",
+      "description": "When each row of the open-items band above the prompt was handed to you. right: the time since, as [0h05], at the right end of the row. elapsed: the time since, before the text. clock: the time of day, [16:58], before the text, as the clock option counts it. both: the time since and the time of day, [0h05 · 16:58], before the text.",
+      "default": "right",
+      "options": ["right", "elapsed", "clock", "both"]
+    },
     "placeStyle": {
       "type": "string",
       "title": "Place names",
@@ -952,12 +959,6 @@
       "title": "Explain icon",
       "description": "The glyph of the mark on each hand-off card entry that asks Claude, as a new prompt, to explain the command before you run it (fork). One terminal cell wide, e.g. a Nerd Font icon. Anything else (empty, several glyphs, a wide emoji) stops prismantis loading, with this option named.",
       "default": "?"
-    },
-    "listIcon": {
-      "type": "string",
-      "title": "Command list icon",
-      "description": "The glyph of the button under a reply's last text that shows the commands of the reply's hand-off cards, beside the line that jumps back to them (fork). One terminal cell wide, e.g. a Nerd Font icon. Anything else (empty, several glyphs, a wide emoji) stops prismantis loading, with this option named.",
-      "default": "≡"
     },
     "turnWord": {
       "type": "string",

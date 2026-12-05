@@ -120,7 +120,7 @@ export const switchPick = (feature: TrialSpec, picks: Picks, variable: string, n
 
 export const startRun = (state: TrialState, feature: TrialSpec, picks: Picks, to: string | null): TrialState => {
   const run = Math.max(0, ...state.runs.map(r => r.run)) + 1
-  const fresh: TrialRun = { run, feature: feature.name, picks: { ...picks }, checks: {}, comments: {}, note: [], chosen: [], view: { legend: false, tab: 'looks', inPane: false }, to, delivery: null }
+  const fresh: TrialRun = { run, feature: feature.name, picks: { ...picks }, checks: {}, comments: {}, note: [], chosen: [], view: { legend: false, tab: feature.variables.length ? 'looks' : 'checks', inPane: false }, to, delivery: null }
   return { runs: [...state.runs, fresh].slice(-RUNS_KEPT), band: run }
 }
 
@@ -314,6 +314,18 @@ export const DECIDED: readonly Decision[] = checkedDecisions([
   { feature: 'runs', variable: 'handoffRunFill', pick: 'coal', decided: '2026-12-04' },
   { feature: 'runs', variable: 'handoffRunLine', pick: 'brief', decided: '2026-12-04' },
   { feature: 'runs', variable: 'handoffRunPlaceMark', pick: 'purple', decided: '2026-12-04' },
+  { feature: 'answers', variable: 'row', pick: 'lead', decided: '2026-12-04' },
+  { feature: 'answers', variable: 'stack', pick: 'separate', decided: '2026-12-04' },
+  { feature: 'answers', variable: 'jump', pick: 'arrow', decided: '2026-12-04' },
+  { feature: 'answers', variable: 'kindColumn', pick: 'none', decided: '2026-12-04' },
+  { feature: 'answers', variable: 'summary', pick: 'both', decided: '2026-12-04' },
+  { feature: 'answers', variable: 'kindColors', pick: 'bright', decided: '2026-12-04' },
+  { feature: 'answers', variable: 'timeLook', pick: 'brackets', decided: '2026-12-04' },
+  { feature: 'answers', variable: 'rowJump', pick: 'tint', decided: '2026-12-04' },
+  { feature: 'answers', variable: 'hoverInk', pick: 'swap', decided: '2026-12-04' },
+  { feature: 'answers', variable: 'foldRow', pick: 'chip', decided: '2026-12-04' },
+  { feature: 'openband', variable: 'chipPlace', pick: 'bottom', decided: '2026-12-05' },
+  { feature: 'openband', variable: 'timeShow', pick: 'right', decided: '2026-12-05' },
 ])
 
 const refuseDecided = (feature: TrialSpec): void => {
@@ -326,7 +338,7 @@ export const checkedSpec = <T extends TrialSpec>(feature: T): T => {
   refuseDecided(feature)
   const bad = feature.variables.find(v => !VARIABLE_NAME.test(v.name))
   if (bad) throw new Error(`The ${feature.name} trial's variable ${bad.name} is not letters only, so \`${bad.name}2\` could not be read back`)
-  if (!feature.variables.length) throw new Error(`The ${feature.name} trial has no variables`)
+  if (!feature.variables.length && !feature.checks.length) throw new Error(`The ${feature.name} trial has no variables and no checks`)
   const twice = doubled(feature.variables.map(v => v.name))
   if (twice !== undefined) throw new Error(`The ${feature.name} trial has two variables named ${twice}`)
   const empty = feature.variables.find(v => !v.options.length)

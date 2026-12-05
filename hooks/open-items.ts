@@ -1,0 +1,356 @@
+import type { SessionMessage } from 'claude-code'
+
+import type { AnswerItem, CommandItem, CommandShell, OpenFound, OpenItem, OpenMarks, RunMark, TestItem, UnansweredItem, Verdict } from '../types'
+import { copyAllMark, copyMark, runMark } from './cards'
+import { cardOf, toolHandoff } from './handoff'
+import type { CardKind } from './places'
+import { SHORT_LINE, isObject, oneLine, trimmed } from './places'
+import type { StepSet } from './steps'
+import { answerText, statusKey, stepCard, toolSteps } from './steps'
+import { refusedIds } from './turns'
+
+const ANSWER_TOOL_NAME = 'answer'
+
+export const ANSWER_TOOL = `mcp__prismantis__${ANSWER_TOOL_NAME}`
+
+export const ANSWER_TOOL_SPEC = {
+  name: ANSWER_TOOL_NAME,
+  description: [
+    'Mark where your answer to a question the user asked starts, so the user finds it again: the band above the prompt shows the summary with a button that jumps back here.',
+    'Call it right before you write the answer, then write the full answer in your reply as usual; do not repeat the summary.',
+    'Call it whenever the user asked a question while you were working on something else, once per question.',
+    `summary is one line of at most ${SHORT_LINE} characters that gives the answer itself, not the topic.`,
+  ].join(' '),
+  inputSchema: {
+    type: 'object',
+    properties: {
+      question: { type: 'string', description: "The user's question, in their words or shortened, one line" },
+      summary: { type: 'string', maxLength: SHORT_LINE, description: `The answer in one line of at most ${SHORT_LINE} characters` },
+    },
+    required: ['question', 'summary'],
+    additionalProperties: false,
+  },
+  isDeferred: false,
+}
+
+export const ANSWER_RESULT = 'Shown to the user in the band above the prompt, with a button that jumps back to this point. Write the full answer right after this call.'
+
+export const MID_TURN_NOTE = `prismantis: the user typed this while you were working. If it asks a question, call the ${ANSWER_TOOL_NAME} tool where your answer to it starts, with the question and a one-line summary of the answer (at most ${SHORT_LINE} characters), then write the full answer and go on with the work.`
+
+export const SIDE_QUESTION_NOTE = `prismantis: besides its main content, this message asks a question. For each such question, call the ${ANSWER_TOOL_NAME} tool right before your answer to it, with the question and a one-line summary of the answer (at most ${SHORT_LINE} characters), so the user finds the answer among the rest of your reply.`
+
+export type Answer = { question: string; summary: string }
+
+export type AnswerRead = { ok: true; answer: Answer } | { ok: false; problems: string[] }
+
+const FIELDS = ['question', 'summary']
+
+export const toolAnswer = (input: unknown): AnswerRead => {
+  if (!isObject(input)) return { ok: false, problems: ['the input is not an object'] }
+  const question = trimmed(input.question)
+  const summary = trimmed(input.summary)
+  const problems = [
+    ...Object.keys(input).filter(name => !FIELDS.includes(name)).map(name => `${name} is not a field (use question, summary)`),
+    ...(question === undefined ? ['question is missing or empty'] : oneLine('answer', 'question', question, Number.MAX_SAFE_INTEGER)),
+    ...(summary === undefined ? ['summary is missing or empty'] : oneLine('answer', 'summary', summary, SHORT_LINE, 'the full answer goes in your reply')),
+  ]
+  return problems.length || question === undefined || summary === undefined ? { ok: false, problems } : { ok: true, answer: { question, summary } }
+}
+
+export const OPEN_SHAPE = 'openMarks-1'
+
+export const NO_MARKS: OpenMarks = { copied: [], dismissed: [], retired: [], undo: [], asked: [], more: false }
+
+const KEPT = 500
+
+const ASKED_KEPT = 50
+
+const KEY_ROOM = 300
+
+const collapse = (text: string): string => text.trim().replace(/\s+/g, ' ')
+
+const SEGMENTS = /\n+|(?<=[.!?])\s+/
+
+const QUESTION = /[\p{L}\p{N}"'`)\]]\?$/u
+
+const segmentsOf = (text: string): string[] => text.split(SEGMENTS).map(collapse).filter(Boolean)
+
+export const questionsIn = (text: string): string[] => segmentsOf(text).filter(segment => QUESTION.test(segment)).map(q => q.slice(0, KEY_ROOM))
+
+export type Asked = { note: string; questions: string[] }
+
+export const askedIn = (text: string, midTurn: boolean): Asked | undefined => {
+  const questions = questionsIn(text)
+  if (midTurn) return { note: MID_TURN_NOTE, questions }
+  return questions.length && segmentsOf(text).length > questions.length ? { note: SIDE_QUESTION_NOTE, questions } : undefined
+}
+
+const added = (list: readonly string[], items: readonly string[], kept: number): string[] => [...new Set([...list, ...items])].slice(-kept)
+
+export const withAsked = (marks: OpenMarks, questions: readonly string[]): OpenMarks => ({ ...marks, asked: added(marks.asked, questions, ASKED_KEPT) })
+
+export const withCopied = (marks: OpenMarks, key: string): OpenMarks => ({ ...marks, copied: added(marks.copied, [key], KEPT) })
+
+const UNDO_KEPT = 200
+
+const pushed = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks['undo'] => [...marks.undo, { ids: [...ids], label }].slice(-UNDO_KEPT)
+
+export const withDismissed = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks => ({ ...marks, dismissed: added(marks.dismissed, ids, KEPT), undo: pushed(marks, ids, label) })
+
+export const withRetired = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks => ({ ...marks, retired: added(marks.retired, ids, KEPT), undo: pushed(marks, ids, label) })
+
+export const closedIds = (marks: OpenMarks): string[] => [...marks.dismissed, ...marks.retired]
+
+const without = (marks: OpenMarks, ids: readonly string[]): OpenMarks => ({
+  ...marks,
+  dismissed: marks.dismissed.filter(id => !ids.includes(id)),
+  retired: marks.retired.filter(id => !ids.includes(id)),
+  undo: marks.undo.map(group => ({ ...group, ids: group.ids.filter(id => !ids.includes(id)) })).filter(group => group.ids.length),
+})
+
+export const broughtBack = (marks: OpenMarks): OpenMarks => {
+  const last = marks.undo.at(-1)
+  return last ? without(marks, last.ids) : marks
+}
+
+export const restored = (marks: OpenMarks, id: string): OpenMarks => without(marks, [id])
+
+export const toggledMore = (marks: OpenMarks): OpenMarks => ({ ...marks, more: !marks.more })
+
+export type CardTool = 'handoff' | 'steps'
+
+export type WaitingUse = { id: string; tool: CardTool; input: unknown }
+
+const callsOf = (m: SessionMessage, tool: string, refused: ReadonlySet<string>) => (m.role === 'assistant' ? m.toolUses.filter(use => use.tool === tool && !refused.has(use.tool_use_id)) : [])
+
+export type CardToolNames = Partial<Record<CardTool, string>>
+
+const cardCalls = (m: SessionMessage, tools: CardToolNames, refused: ReadonlySet<string>): WaitingUse[] =>
+  m.role === 'assistant'
+    ? m.toolUses.flatMap(use => {
+        const tool = (Object.keys(tools) as CardTool[]).find(kind => tools[kind] === use.tool)
+        return tool && !refused.has(use.tool_use_id) ? [{ id: use.tool_use_id, tool, input: use.input }] : []
+      })
+    : []
+
+export const allWaiting = (messages: readonly SessionMessage[], tools: CardToolNames): WaitingUse[] => {
+  const refused = refusedIds(messages)
+  return messages.flatMap(m => cardCalls(m, tools, refused))
+}
+
+const isCommandShell = (kind: CardKind): kind is CommandShell => kind === 'claude' || kind === 'terminal' || kind === 'type'
+
+const HANDOFF_KEY = 'h'
+
+const STEPS_KEY = 's'
+
+const handoffItems = (use: WaitingUse): CommandItem[] => {
+  const handoff = toolHandoff(use.input, 'drawn')
+  if (!handoff.ok) return []
+  const key = `${HANDOFF_KEY}${use.id}`
+  return handoff.entries.flatMap((entry, i) => {
+    const card = cardOf(entry)
+    if (!isCommandShell(card.kind)) throw new Error(`prismantis: hand-off entry ${i} of ${use.id} is a ${card.kind}, not a command`)
+    return [{ kind: 'command', id: `${use.id}.${i}`, shell: card.kind, command: card.text, target: use.id, copyKey: copyMark(key, i), allKey: copyAllMark(key), runKey: runMark('', key, i), statusKey: undefined }]
+  })
+}
+
+const stepItems = (use: WaitingUse): CommandItem[] => {
+  const found = toolSteps(use.input, 'drawn')
+  if (!found.ok) return []
+  const key = `${STEPS_KEY}${use.id}`
+  return found.set.steps.flatMap((step, i) => {
+    if (!isCommandShell(step.kind)) return []
+    const card = stepCard(step)
+    if (!isCommandShell(card.kind)) throw new Error(`prismantis: step ${i} of ${use.id} is a ${step.kind} step drawn as a ${card.kind} card`)
+    return [{ kind: 'command', id: `${use.id}.s${i}`, shell: card.kind, command: card.text, target: use.id, copyKey: copyMark(key, i), allKey: undefined, runKey: runMark('', key, i), statusKey: statusKey('', key, i) }]
+  })
+}
+
+export const commandItems = (use: WaitingUse): CommandItem[] => (use.tool === 'handoff' ? handoffItems(use) : stepItems(use))
+
+export type Done = { runs: Readonly<Record<string, RunMark>>; statuses: Readonly<Record<string, Verdict>> }
+
+export const NOTHING_DONE: Done = { runs: {}, statuses: {} }
+
+export const isHandled = (item: CommandItem, marks: OpenMarks, done: Done): boolean =>
+  done.runs[item.runKey] === 'ran' ||
+  marks.copied.includes(item.copyKey) ||
+  (item.allKey !== undefined && marks.copied.includes(item.allKey)) ||
+  (item.statusKey !== undefined && done.statuses[item.statusKey] === 'passed')
+
+export const waitingCommands = (uses: readonly WaitingUse[], marks: OpenMarks, done: Done): CommandItem[] =>
+  uses.flatMap(commandItems).filter(item => !isHandled(item, marks, done))
+
+const askedInMessage = (m: SessionMessage, keys: readonly string[]): string[] => {
+  if (m.role !== 'user' || !m.text.trim()) return []
+  const text = collapse(m.text)
+  return keys.filter(key => text.includes(key))
+}
+
+export type Answers = { answers: AnswerItem[]; unanswered: UnansweredItem[] }
+
+const same = (a: string, b: string): boolean => collapse(a).toLowerCase() === collapse(b).toLowerCase()
+
+const answered = (pending: string[], question: string): void => {
+  const at = pending.findIndex(asked => same(asked, question))
+  pending.splice(at === -1 ? 0 : at, 1)
+}
+
+export const answersFrom = (messages: readonly SessionMessage[], asked: readonly string[]): Answers => {
+  const refused = refusedIds(messages)
+  const pending: string[] = []
+  const answers: AnswerItem[] = []
+  const seen = new Set<string>()
+  for (const m of messages) {
+    for (const key of askedInMessage(m, asked)) {
+      if (seen.has(key)) continue
+      seen.add(key)
+      pending.push(key)
+    }
+    for (const use of callsOf(m, ANSWER_TOOL, refused)) {
+      const parsed = toolAnswer(use.input)
+      if (!parsed.ok) continue
+      answered(pending, parsed.answer.question)
+      answers.push({ kind: 'answer', id: use.tool_use_id, question: parsed.answer.question, summary: parsed.answer.summary, target: use.tool_use_id })
+    }
+  }
+  return { answers, unanswered: pending.map(question => ({ kind: 'unanswered', id: unansweredKey(question), question })) }
+}
+
+export type TrialName = { name: string; title: string }
+
+export const setName = (set: StepSet): string => (set.title ? set.title.replace(/:\s+/, ' · ') : set.label ? `steps ${set.label}` : 'a set of steps')
+
+const tellHeads = (set: StepSet): string[] => set.steps.flatMap((step, i) => (step.kind === 'tell' ? [answerText(set, i, '').trim()] : []))
+
+const answersTell = (set: StepSet, text: string): boolean => {
+  const heads = tellHeads(set)
+  return text.split('\n').some(line => heads.some(head => line.trim().startsWith(head)))
+}
+
+const sendsTrial = (set: StepSet, text: string, trials: readonly TrialName[]): boolean =>
+  trials.some(t => set.steps.some(step => step.text.includes(`/prismantis try ${t.name}`)) && text.includes(`${t.title} trial `))
+
+export const isSetDone = (set: StepSet, text: string, trials: readonly TrialName[]): boolean => answersTell(set, text) || sendsTrial(set, text, trials)
+
+type OpenSet = { id: string; set: StepSet }
+
+export const openTests = (messages: readonly SessionMessage[], tool: string, trials: readonly TrialName[]): TestItem[] => {
+  const refused = refusedIds(messages)
+  let open: OpenSet[] = []
+  for (const m of messages) {
+    if (m.role === 'user' && m.text.trim()) open = open.filter(o => !isSetDone(o.set, m.text, trials))
+    for (const use of callsOf(m, tool, refused)) {
+      const found = toolSteps(use.input, 'drawn')
+      if (found.ok) open.push({ id: use.tool_use_id, set: found.set })
+    }
+  }
+  return open.map(o => ({ kind: 'test', id: o.id, name: setName(o.set), label: o.set.label, title: o.set.title, target: o.id }))
+}
+
+const RESOLVE_TOOL_NAME = 'resolve'
+
+export const RESOLVE_TOOL = `mcp__prismantis__${RESOLVE_TOOL_NAME}`
+
+export const RESOLVE_TOOL_SPEC = {
+  name: RESOLVE_TOOL_NAME,
+  description: [
+    'Retire an item of the band above the prompt that became obsolete although the user did not act on it: a test set whose steps no longer apply, a command card the user no longer needs to run, a question the user answered another way or that a later message overtook.',
+    'Do not use it for an item the user still has to act on, nor to hide an item the user may still want; the user can dismiss items with × themselves.',
+    'item names one open item: a test set by its label (such as 32.) or its title, a command by its exact text or its card\'s tool call id, a question by its text or its answer call id. A call naming no open item is refused with the list of open items.',
+    `reason is one line of at most ${SHORT_LINE} characters saying why it no longer applies.`,
+  ].join(' '),
+  inputSchema: {
+    type: 'object',
+    properties: {
+      item: { type: 'string', description: 'The open item: a test set label or title, a command text or card id, a question text or answer id' },
+      reason: { type: 'string', maxLength: SHORT_LINE, description: `Why it no longer applies, one line of at most ${SHORT_LINE} characters` },
+    },
+    required: ['item', 'reason'],
+    additionalProperties: false,
+  },
+  isDeferred: false,
+}
+
+export type Resolve = { item: string; reason: string }
+
+export type ResolveRead = { ok: true; resolve: Resolve } | { ok: false; problems: string[] }
+
+const RESOLVE_FIELDS = ['item', 'reason']
+
+export const toolResolve = (input: unknown): ResolveRead => {
+  if (!isObject(input)) return { ok: false, problems: ['the input is not an object'] }
+  const item = trimmed(input.item)
+  const reason = trimmed(input.reason)
+  const problems = [
+    ...Object.keys(input).filter(name => !RESOLVE_FIELDS.includes(name)).map(name => `${name} is not a field (use item, reason)`),
+    ...(item === undefined ? ['item is missing or empty'] : []),
+    ...(reason === undefined ? ['reason is missing or empty'] : oneLine('resolve', 'reason', reason, SHORT_LINE)),
+  ]
+  return problems.length || item === undefined || reason === undefined ? { ok: false, problems } : { ok: true, resolve: { item, reason } }
+}
+
+const bareLabel = (label: string): string => label.replace(/\.$/, '')
+
+const namesTest = (item: TestItem, name: string): boolean =>
+  (item.label !== undefined && bareLabel(item.label) === bareLabel(name.trim())) || (item.title !== undefined && (same(item.title, name) || collapse(item.title).toLowerCase().startsWith(`${collapse(name).toLowerCase()}:`)))
+
+const names = (item: OpenItem, name: string): boolean => {
+  if (item.id === name.trim()) return true
+  switch (item.kind) {
+    case 'test':
+      return namesTest(item, name)
+    case 'command':
+      return same(item.command, name) || item.id.startsWith(`${name.trim()}.`)
+    case 'answer':
+    case 'unanswered':
+      return same(item.question, name)
+  }
+}
+
+export const matchedItems = (items: readonly OpenItem[], name: string): OpenItem[] => items.filter(item => names(item, name))
+
+const itemLine = (item: OpenItem): string => {
+  switch (item.kind) {
+    case 'test':
+      return `test ${item.label ?? item.title ?? item.id}`
+    case 'command':
+      return `command ${item.command.split('\n')[0]} (card ${item.target})`
+    case 'answer':
+      return `answer to ${item.question} (${item.id})`
+    case 'unanswered':
+      return `question ${item.question}`
+  }
+}
+
+export const unknownItem = (name: string, open: readonly OpenItem[]): string =>
+  `${name} names no open item of the band. ${open.length ? `Open items: ${open.map(itemLine).join('; ')}` : 'The band has no open item'}`
+
+export const RESOLVE_RESULT = 'Retired from the band above the prompt; the user sees it is gone.'
+
+export const ITEM_AT_ROW = 'prismantis.itemat'
+
+export const NOTHING_FOUND: OpenFound = { answers: [], unanswered: [], tests: [], commands: [], stamps: {} }
+
+export type ItemStamp = { key: string; at: number }
+
+const isStamp = (data: unknown): data is ItemStamp =>
+  isObject(data) && typeof data.key === 'string' && data.key !== '' && typeof data.at === 'number' && Number.isFinite(data.at)
+
+export const stampsFrom = (rows: readonly SessionMessage[]): Record<string, number> => {
+  const times: Record<string, number> = {}
+  for (const row of rows) {
+    if (row.name !== ITEM_AT_ROW) continue
+    if (!isStamp(row.data)) throw new Error(`prismantis: a ${ITEM_AT_ROW} row of this session holds ${JSON.stringify(row.data)}, not { key, at }: the band cannot place its items in time`)
+    if (!(row.data.key in times)) times[row.data.key] = row.data.at
+  }
+  return times
+}
+
+export const stampKey = (item: OpenItem): string => (item.kind === 'unanswered' ? item.id : item.target)
+
+export const timesOfItems = (items: readonly OpenItem[], stamps: Readonly<Record<string, number>>): Record<string, number> =>
+  Object.fromEntries(items.flatMap(item => (stampKey(item) in stamps ? [[item.id, stamps[stampKey(item)]!]] : [])))
+
+export const unansweredKey = (question: string): string => `q:${question}`

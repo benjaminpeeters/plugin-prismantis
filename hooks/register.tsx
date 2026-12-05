@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { CommandRunResult, EngineInterface, PluginOptions, PromptOrigin, Register, RenderElement, RenderSurface } from 'claude-code'
+import type { CommandRunResult, EngineInterface, PluginOptions, PromptOrigin, PromptSubmitInput, Register, RenderElement, RenderSurface } from 'claude-code'
 
 import { clockText, endedAt, promptKey, sentAt, turnOf, withRecord, withReply } from './clock'
 import type { Formula } from './latex'
@@ -15,20 +15,24 @@ import { COMPACT_STEPS, NOTHING_TO_COMPACT, RESUME_PROMPT, keptLine, keptMessage
 import { drawDraft, isDraftLang } from './draft'
 import type { AskButton, DetailsFold, FillButton, RunButton, RunTarget, SlashCommand } from './cards'
 import { accentOf, cardGlyph } from './cards'
-import type { CalledCard, Handoff, HandoffCard } from './handoff'
-import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawPointer, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
+import type { Handoff, HandoffCard } from './handoff'
+import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
 import type { BackgroundShellRun, MarkedFace, ShellAction, ShellButton, ShellTools } from './runs'
 import { drawLiveRun, moveButtons, moveFace } from './runs'
 import type { Afterwards, Launcher, PanePlan, TerminalRunner } from './shell'
 import { LAUNCHER_NAMES, NO_PARTIAL, LIST_ARGV, MACOS_LAUNCHER, backgroundArgv, customArgv, gotoArgv, isIdleShell, paneArgv, paneIdOf, panePlan, pathDirs, psArgv, reuseLine, posixShell, runFiles, runScript, runsDir, sendTextArgv, statusEnds, tabArgv, terminalArgv, windowArgv, withPiece, withRest } from './shell'
 import type { Opening, PlaceKind, Places } from './places'
-import type { BandSite, BackgroundEnding, ContinuingStep, FoldState, LostEnding, RunFiles, RunMark, RunView, RunningRun, ShellRun, TerminalEnding, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
+import type { BandSite, BackgroundEnding, ContinuingStep, FoldState, LostEnding, OpenFound, OpenItem, OpenMarks, RunFiles, RunMark, RunView, RunningRun, ShellRun, TerminalEnding, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
 import type { StepProblem, StepSet, StepTools } from './steps'
 import { STEPS_SAMPLE, STEPS_TOOL, STEPS_TOOL_SPEC, cycled, drawSteps, statusKey, stepsOpenings, stepsResult, toolSteps } from './steps'
 import type { TrialFeature, TrialShown, TrialSpec, TrialView } from './trials'
 import { CLOSE, LAST, NOTE_WORD, NOTHING_TO_CLOSE, NO_BAND, TRIAL_SHAPE, TRIAL_STATE, afterLead, bandRun, checkedTrials, checkInRun, checkSummary, closeBand, closedNote, deliverInRun, keptNotes, lastRun, legendInRun, markInRun, moveInRun, noteInRun, noteProblem, selectInRun, noTrial, noteLead, noteReply, pickInRun, pickNotes, readHead, readNote, readPicks, readTrialArgs, reopenRun, startRun, tabInRun, trialHead, trialList } from './trials'
 import type { BandActions, BandCommand, BandPress, BandView } from './trial-band'
 import { BAND_KEYS, bandKey, drawTrialForm, missingTrial, stepRing } from './trial-band'
+import type { FormRows, ItemActs, ItemRow } from './open-band'
+import { HEAD_ONLY_ROWS, drawAnswerMark, drawOpenBand } from './open-band'
+import type { Done, ItemStamp } from './open-items'
+import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, ITEM_AT_ROW, NOTHING_FOUND, NO_MARKS, OPEN_SHAPE, RESOLVE_RESULT, RESOLVE_TOOL, RESOLVE_TOOL_SPEC, allWaiting, answersFrom, askedIn, broughtBack, closedIds, restored, matchedItems, openTests, stampsFrom, timesOfItems, toggledMore, toolAnswer, unansweredKey, toolResolve, unknownItem, commandItems, isHandled, withAsked, withCopied, withDismissed, withRetired } from './open-items'
 import { NO_FLOW, closeWindow, continuesAt, endStep, handoffFlow, isStep, nextHandoffOnly, openWindow, stepTexts, toolInWindow, withFlow } from './turns'
 import { renderLine } from './render-log'
 import type { Entry, NotesView, Release } from './notes'
@@ -98,6 +102,11 @@ type RunPicks = Record<string, Record<string, number>>
 const trialState = atom({ plugin: 'prismantis', key: 'trialState' } as const, TRIAL_STATE, { shape: TRIAL_SHAPE })
 
 const trialPicks = atom({ plugin: 'prismantis', key: 'trialPicks' } as const, {} as RunPicks, { shape: TRIAL_SHAPE })
+
+
+const openMarks = atom({ plugin: 'prismantis', key: 'openMarks' } as const, NO_MARKS, { shape: OPEN_SHAPE })
+
+const openFound = atom({ plugin: 'prismantis', key: 'openFound' } as const, NOTHING_FOUND)
 
 const picksOf = (trials: TrialState): RunPicks => Object.fromEntries(trials.runs.map(r => [String(r.run), r.picks]))
 
@@ -924,7 +933,7 @@ const placeFace = ({ Text }: ReturnType<EngineInterface['ui']['resolve']>, style
   }
 }
 
-const cardButtons = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style) => {
+const cardButtons = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, onCopied?: (key: string) => void) => {
   const { Button } = el
   const copy = (text: string | (() => string), key: string, label = '⧉ copy', html?: () => string) => {
     const copied = async (surface: RenderSurface): Promise<string> => {
@@ -934,6 +943,7 @@ const cardButtons = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['r
       if (failure === null) return 'Copied formatted table'
       const result = await $.ui.copy({ text: content, surface })
       if (!result.isCopied) return `Copy failed: ${result.reason}`
+      onCopied?.(key)
       return failure ? `Copied as plain text (${failure})` : 'Copied'
     }
     return style.copyButtons && (!html || style.htmlCopy) ? (
@@ -1045,6 +1055,8 @@ const stepsBox = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Style
 )
 
 const TRIAL_SPECS: readonly TrialSpec[] = checkedTrials<TrialSpec>([])
+
+const toolArgs = ({ tool: _tool, tool_use_id: _id, consent: _consent, ...args }: { tool: string; tool_use_id?: string; consent?: string }): Record<string, unknown> => args
 
 const drawTrialContent = async (_$: EngineInterface, name: string, _view: TrialView): Promise<RenderElement[]> => {
   throw new Error(`The ${name} trial has no draw function in drawTrialContent`)
@@ -1198,7 +1210,7 @@ const bandActions = ($: EngineInterface, feature: TrialFeature, run: TrialRun): 
     note: () => void fillNote($, feature, null),
     legend: () => change(state => legendInRun(state, run.run)),
     select: variable => change(state => selectInRun(state, feature, run.run, variable)),
-    tab: tab => change(state => tabInRun(state, run.run, tab)),
+    tab: tab => change(state => tabInRun(state, run.run, feature.variables.length ? tab : 'checks')),
     pane: () => void movePlace($, feature, run),
     send: () => sendResults($, feature, run),
   }
@@ -1211,11 +1223,115 @@ const trialView = async ($: EngineInterface, shown: Shown, feature: TrialFeature
   return { ...shown, feature, run, focus: focus?.site === shown.site ? focus.key : null, act: bandActions($, feature, run) }
 }
 
-const trialBand = async ($: EngineInterface, shown: Shown): Promise<RenderElement | null> => {
-  const { run, feature } = await bandOf($)
+type BandShown = Shown & { fullscreen: boolean | undefined; working: boolean }
+
+const jumpTo = async ($: EngineInterface, row: ItemRow, fullscreen: boolean | undefined): Promise<void> => {
+  if (row.target === undefined) return $.ui.toast('Claude did not mark an answer to this question: ask it again, or dismiss it with ×')
+  if (fullscreen === false) return $.ui.toast(`Jump to the ${row.noun}: fullscreen only, as the transcript scrolls only in the fullscreen layout`)
+  await scrollTo($, row.target, `the ${row.noun}`)
+}
+
+const changeMarks = ($: EngineInterface, change: (marks: OpenMarks) => OpenMarks) => void update($, openMarks, change)
+
+const noteCopied = ($: EngineInterface, key: string) => changeMarks($, marks => withCopied(marks, key))
+
+const openActs = ($: EngineInterface, fullscreen: boolean | undefined): ItemActs => ({
+  jump: row => void jumpTo($, row, fullscreen),
+  dismiss: row => changeMarks($, marks => withDismissed(marks, row.ids, row.label)),
+  more: () => changeMarks($, toggledMore),
+  bringBack: () => changeMarks($, broughtBack),
+})
+
+const appendStamps = async ($: EngineInterface, stamps: readonly ItemStamp[]): Promise<void> => {
+  for (const stamp of stamps) {
+    const kept = await $.session.append({ message: { type: 'system', name: 'prismantis.itemat', content: [], data: stamp } })
+    if (kept.deny !== undefined) throw new Error(`prismantis: the time of the open item ${stamp.key} was not kept in the session: ${kept.deny}`)
+  }
+}
+
+const stampItem = async ($: EngineInterface, key: string | undefined): Promise<void> => {
+  if (key === undefined) throw new Error('prismantis: a tool call reached the open-items band without a tool_use_id, so its time cannot be kept')
+  await appendStamps($, [{ key, at: await $.clock.now() }])
+}
+
+const noteAsked = async ($: EngineInterface, e: PromptSubmitInput): Promise<string[]> => {
+  const asked = e.origin.kind === 'composer' && e.command === undefined ? askedIn(e.text, e.turnId !== undefined) : undefined
+  if (!asked) return []
+  if (asked.questions.length) {
+    await update($, openMarks, marks => withAsked(marks, asked.questions))
+    const at = await $.clock.now()
+    await appendStamps($, asked.questions.map(question => ({ key: unansweredKey(question), at })))
+  }
+  return [asked.note]
+}
+
+const withContext = (e: PromptSubmitInput, extra: readonly string[]): PromptSubmitInput => (extra.length ? { ...e, context: [...(e.context ?? []), ...extra] } : e)
+
+const readStamps = async ($: EngineInterface): Promise<Record<string, number>> => {
+  const rows = await $.session.messages({ name: ITEM_AT_ROW })
+  if (!Array.isArray(rows)) throw new Error(`prismantis: the open items' times could not be read from the session: ${rows.deny}`)
+  return stampsFrom(rows)
+}
+
+const doneMarks = async ($: EngineInterface): Promise<Done> => ({ runs: await read($, handoffRuns), statuses: await read($, stepsStatus) })
+
+const cardTools = (style: Style) => ({ ...(style.handoff ? { handoff: HANDOFF_TOOL } : {}), ...(style.steps ? { steps: STEPS_TOOL } : {}) })
+
+const findOpen = async ($: EngineInterface, style: Style): Promise<void> => {
+  const messages = await $.session.messages()
+  const asked = answersFrom(messages, (await read($, openMarks)).asked)
+  const found: OpenFound = {
+    ...asked,
+    tests: style.steps ? openTests(messages, STEPS_TOOL, TRIAL_SPECS.map(t => ({ name: t.name, title: t.title }))) : [],
+    commands: allWaiting(messages, cardTools(style)).flatMap(commandItems),
+    stamps: await readStamps($),
+  }
+  await update($, openFound, () => found)
+}
+
+const openItemsOf = async ($: EngineInterface, found: OpenFound, working: boolean): Promise<OpenItem[]> => {
+  const marks = await read($, openMarks)
+  const done = await doneMarks($)
+  return [...found.answers, ...(working ? [] : found.unanswered), ...found.tests, ...found.commands.filter(item => !isHandled(item, marks, done))]
+}
+
+const resolveItem = async ($: EngineInterface, input: Record<string, unknown>) => {
+  const parsed = toolResolve(input)
+  if (!parsed.ok) return { deny: refusal('resolve', parsed.problems) }
+  const closed = closedIds(await read($, openMarks))
+  const open = (await openItemsOf($, await read($, openFound), false)).filter(item => !closed.includes(item.id))
+  const found = matchedItems(open, parsed.resolve.item)
+  if (!found.length) return { deny: refusal('resolve', [unknownItem(parsed.resolve.item, open)]) }
+  await update($, openMarks, marks => withRetired(marks, found.map(item => item.id), parsed.resolve.item))
+  return { result: RESOLVE_RESULT }
+}
+
+const trialForm = async ($: EngineInterface, shown: Shown, run: TrialRun | undefined, feature: TrialFeature | undefined): Promise<RenderElement | null> => {
   if (!run) return null
   if (!feature) return missingTrial(shown.el, shown.style, run)
   return drawTrialForm(await trialView($, shown, feature, run))
+}
+
+const promptBand = async ($: EngineInterface, shown: BandShown): Promise<RenderElement | null> => {
+  const { run, feature } = await bandOf($)
+  const form = await trialForm($, shown, run, feature)
+  const marks = await read($, openMarks)
+  const found = await read($, openFound)
+  const items = await openItemsOf($, found, shown.working)
+  const formRows: FormRows = form === null ? 0 : run?.view.inPane ? HEAD_ONLY_ROWS : 'unknown'
+  const open = { closed: closedIds(marks), undo: marks.undo, more: marks.more }
+  const now = await $.clock.now()
+  const clock = (at: number) => clockText(at, now, shown.style.clock === 'off' ? '24h' : shown.style.clock)
+  const focus = await read($, bandFocus)
+  const act = openActs($, shown.fullscreen)
+  return drawOpenBand({ el: shown.el, style: shown.style, items, times: timesOfItems(items, found.stamps), clock, now, open, formRows, columns: shown.columns, rows: shown.rows, act, focus: focus?.site === 'band' ? focus.key : null }, form)
+}
+
+const answerToBand = async ($: EngineInterface, id: string): Promise<void> => {
+  const marks = await read($, openMarks)
+  const closed = closedIds(marks).includes(id)
+  if (closed) await update($, openMarks, latest => restored(latest, id))
+  $.ui.toast(closed ? 'The answer is back in the band above the prompt' : 'The answer is already in the band above the prompt')
 }
 
 const trialPane = async ($: EngineInterface, shown: Shown): Promise<RenderElement> => {
@@ -1299,20 +1415,6 @@ const readPlaces = async ($: EngineInterface, style: Style): Promise<void> => {
 }
 
 const notePlaces = ($: EngineInterface, openings: readonly Opening[]) => update($, placeOrder, list => [...new Set([...list, ...openings.map(opening => opening.name)])])
-
-const calledCards = (cards: readonly { id: string; input: unknown }[]): CalledCard[] =>
-  cards.flatMap(c => {
-    const handoff = toolHandoff(c.input, 'drawn')
-    return handoff.ok ? [{ id: c.id, handoff }] : []
-  })
-
-const endCards = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, text: string, columns: number): Promise<RenderElement | null> => {
-  if (!style.handoff) return null
-  const cards = (await read($, flowState)).ends[text.trim()]
-  if (cards === undefined) return null
-  const card = handoffCard(cardButtons($, el, style), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', [], null)
-  return drawPointer(el, style, calledCards(cards), card, id => () => scrollTo($, id, 'the card'), columns)
-}
 
 const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, blocks: ReturnType<typeof parse>, columns: number, math: Map<number, Typeset> = new Map(), pictures: Map<number, Picture> = new Map(), reply?: string, open?: string[], notes?: ReplyNotes): RenderElement[] => {
   const buttons = cardButtons($, el, style)
@@ -1845,7 +1947,7 @@ export const register: Register = (on, options) => {
       const handoff = toolHandoff(e.props.input, 'drawn')
       if (!handoff.ok) return next(e)
       const el = $.ui.resolve(e)
-      const card = handoffCard(cardButtons($, el, style), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', await read($, placeOrder), await readShell($))
+      const card = handoffCard(cardButtons($, el, style, key => noteCopied($, key)), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', await read($, placeOrder), await readShell($))
       return placedCard(el, fit(e.viewport), handoff, card, `h${e.props.tool_use_id}`, columnsOf(e.viewport))
     })
     on('turn.step', async function* ($, e, next) {
@@ -1865,6 +1967,7 @@ export const register: Register = (on, options) => {
       const handoff = toolHandoff(e, await earlierPlaces($, e.tool_use_id))
       if (!handoff.ok) return { deny: refusal('handoff', handoff.problems) }
       await notePlaces($, handoffOpenings(handoff))
+      await stampItem($, e.tool_use_id)
       return { result: 'Shown to the user as a card at this point of your reply, with a copy button, a button that asks you to explain it, and a run button for a Claude Code input whose where is "here". Do not repeat the command.' }
     })
   }
@@ -1875,7 +1978,7 @@ export const register: Register = (on, options) => {
       if (!found.ok) return next(e)
       const el = $.ui.resolve(e)
       const drawn = fit(e.viewport)
-      const card = await stepTools($, el, handoffCard(cardButtons($, el, drawn), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', await read($, placeOrder), await readShell($)))
+      const card = await stepTools($, el, handoffCard(cardButtons($, el, drawn, key => noteCopied($, key)), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', await read($, placeOrder), await readShell($)))
       return stepsBox(el, drawn, found.set, card, `s${e.props.tool_use_id}`, columnsOf(e.viewport))
     })
     hideResult(STEPS_TOOL)
@@ -1883,9 +1986,33 @@ export const register: Register = (on, options) => {
       const found = toolSteps(e, await earlierPlaces($, e.tool_use_id))
       if (!found.ok) return { deny: refusal('steps', found.problems) }
       await notePlaces($, stepsOpenings(found.set))
+      await stampItem($, e.tool_use_id)
       return { result: stepsResult(found.set) }
     })
   }
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+    if (e.props.tool !== ANSWER_TOOL || e.props.isErrored) return next(e)
+    const parsed = toolAnswer(e.props.input)
+    if (!parsed.ok) return next(e)
+    const el = $.ui.resolve(e)
+    return <el.Box paddingLeft={CARD_INDENT}>{drawAnswerMark(el, fit(e.viewport), parsed.answer.question, `a${e.props.tool_use_id}`, () => void answerToBand($, e.props.tool_use_id))}</el.Box>
+  })
+  hideResult(ANSWER_TOOL)
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+    if (e.props.tool !== RESOLVE_TOOL || e.props.isErrored) return next(e)
+    const parsed = toolResolve(e.props.input)
+    if (!parsed.ok) return next(e)
+    const el = $.ui.resolve(e)
+    return <el.Box paddingLeft={CARD_INDENT}><el.Text dimColor wrap="wrap">{`✓ retired from the band: ${parsed.resolve.item} · ${parsed.resolve.reason}`}</el.Text></el.Box>
+  })
+  hideResult(RESOLVE_TOOL)
+  on('tool.call', { tool: RESOLVE_TOOL }, async ($, e) => resolveItem($, toolArgs(e)))
+  on('tool.call', { tool: ANSWER_TOOL }, async ($, e) => {
+    const parsed = toolAnswer(toolArgs(e))
+    if (!parsed.ok) return { deny: refusal('answer', parsed.problems) }
+    await stampItem($, e.tool_use_id)
+    return { result: ANSWER_RESULT }
+  })
   if (style.compaction) {
     on('session.compact', async ($, e, next) => {
       if (e.messages.length === 0) return { skip: NOTHING_TO_COMPACT }
@@ -1997,6 +2124,12 @@ export const register: Register = (on, options) => {
     return ended
   })
 
+  on('session.append', async ($, e, next) => {
+    const kept = await next(e)
+    await findOpen($, style)
+    return kept
+  })
+
   on('session.start', async ($, e, next) => {
     await seatPane($)
     terminal = await probe($, style, probes)
@@ -2004,9 +2137,12 @@ export const register: Register = (on, options) => {
     if (style.handoff) await registerTool($, handoffToolSpec(style), HANDOFF_TOOL, 'cards')
     if (style.steps) await registerTool($, STEPS_TOOL_SPEC, STEPS_TOOL, 'step cards')
     await settleOrphans($)
+    await registerTool($, ANSWER_TOOL_SPEC, ANSWER_TOOL, 'answer marks')
+    await registerTool($, RESOLVE_TOOL_SPEC, RESOLVE_TOOL, 'retired band items')
     const started = await next(e)
     await readFlow($, style)
     await readPlaces($, style)
+    await findOpen($, style)
     if (style.stepMark) await readTurnSteps($)
     await $.command
       .register({ name: 'prismantis', description: 'Switch the prismantis theme, pick styles from samples, copy the last reply, or show the demo', argumentHint: '[theme [<name> | random] | setup [<step> [<pick>]] | copy [code] | demo]' })
@@ -2029,10 +2165,10 @@ export const register: Register = (on, options) => {
     if (e.plugin !== 'prismantis' || e.props.hasSurvey) return next(e)
     const el = $.ui.resolve(e)
     const run = await runBand($, el, style, e.props.maxRows)
-    const trial = await trialBand($, { el, style, site: 'band', columns: e.props.bodyColumns, rows: e.props.maxRows })
+    const open = await promptBand($, { el, style, site: 'band', columns: e.props.bodyColumns, rows: e.props.maxRows, fullscreen: e.viewport?.isFullscreen, working: e.props.isWorking })
     const drawn = [
       ...(run === null ? [] : [<el.Box key="band.run" flexDirection="column">{run}</el.Box>]),
-      ...(trial === null ? [] : [<el.Box key="band.trial" flexDirection="column">{trial}</el.Box>]),
+      ...(open === null ? [] : [<el.Box key="band.open" flexDirection="column">{open}</el.Box>]),
     ]
     if (!drawn.length) return next(e)
     return <el.Box flexDirection="column">{drawn}</el.Box>
@@ -2142,11 +2278,11 @@ export const register: Register = (on, options) => {
       const at = await $.clock.now()
       await update($, sent, list => withRecord(list, { text: promptKey(e.text), at }))
     }
+    const notes = await noteAsked($, e)
     terminal = await probe($, style, probes)
-    if (!takesHint(e.origin)) return next(e)
+    if (!takesHint(e.origin)) return next(withContext(e, notes))
     if (style.diagramHints) void latexEngine($, latex)
-    const hints = hintsFor(style, latex, prompts++)
-    return hints.length ? next({ ...e, context: [...(e.context ?? []), ...hints] }) : next(e)
+    return next(withContext(e, [...hintsFor(style, latex, prompts++), ...notes]))
   })
 
   let landing = ''
@@ -2298,7 +2434,6 @@ export const register: Register = (on, options) => {
     const isStepped = await isStepRow($, style, e.requestId, e.props.text, isSummary, continued)
     const drawn: Style = { ...surfaceStyle, ...(narration ? { narration } : {}), ...(isStepped && isSummary ? { dimProse: true } : {}) }
     const notes = { id: e.requestId, press: reach.marks, wholeReply: blocks, runs: await read($, handoffRuns), shell: await readShell($) }
-    const ending = await endCards($, el, drawn, e.props.text, columns)
     const tail = rest === null || rest.length === 0 ? null : await drawRest($, el, latex, probes, drawn, e.surface, { blocks: rest, columns, reply, open, notes })
     const message = (
       <Box key="msg" flexDirection="row">
@@ -2306,7 +2441,7 @@ export const register: Register = (on, options) => {
           <Text color={style.theme.replyBullet ?? style.theme.accent}>{replyGlyph(style, { first: e.props.isFirstOfReply, continued, isSummary })}</Text>
         </Box>
         <Box flexDirection="column" rowGap={1} flexGrow={1}>
-          {[...drawMarkdown($, el, drawn, body, columns, math, pictures, tail === null ? reply : undefined, open, notes), toggle?.element ?? null, tail, ending]}
+          {[...drawMarkdown($, el, drawn, body, columns, math, pictures, tail === null ? reply : undefined, open, notes), toggle?.element ?? null, tail]}
         </Box>
         {corner ? <Box width={MARK} flexShrink={0} /> : null}
       </Box>

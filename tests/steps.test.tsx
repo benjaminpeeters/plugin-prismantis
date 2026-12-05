@@ -1,6 +1,6 @@
 import type { SessionMessage } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 import { HANDOFF_TOOL } from '../hooks/handoff'
 import type { Places } from '../hooks/places'
@@ -84,6 +84,7 @@ test('answers belong to tell steps, and a reply names the step by the set label'
 const opened = (id: string, tool: string, input: object): SessionMessage => ({ role: 'assistant', text: '', toolUses: [{ tool_use_id: id, tool, input: input as Record<string, unknown> }] })
 
 test('the steps tool call checks places against the earlier steps and handoff calls of the session', async ($, on) => {
+  mock.clock(on, { now: new Date(2026, 11, 4, 16, 0).getTime() })
   const install = { entries: [{ kind: 'terminal', command: 'ls', where: 'Install shell', opens: { name: 'Install shell', is: 'terminal' }, purpose: 'lists' }] }
   on('session.messages', () => ({ value: [{ role: 'user', text: 'test it', toolUses: [] }, opened('s1', STEPS_TOOL, SAMPLE), opened('h1', HANDOFF_TOOL, install)] }))
   const later = await $.tool.call({ tool: STEPS_TOOL, tool_use_id: 's2', label: 'C', steps: [{ kind: 'claude', text: '/exit', where: 'Session #2' }, { kind: 'terminal', text: 'ls', where: 'Install shell' }] } as never)

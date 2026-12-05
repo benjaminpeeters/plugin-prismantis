@@ -2,11 +2,10 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { Block } from './markdown'
 import type { CardEntry, CardTools, Line } from './cards'
-import { FRAME, GAPS, MIN_COMMAND_ROOM, PROMPT, PROMPT_WIDTH, SLASH, badgeWidthOf, cardGlyph, commandPieces, drawEntry, entryWidth, markCell, paintPlaces, runCellWidth, runMark, runnable, textRoom } from './cards'
+import { FRAME, GAPS, SLASH, badgeWidthOf, copyAllMark, drawEntry, entryWidth, paintPlaces, textRoom } from './cards'
 import type { Opened, Opening, Places, TerminalWhere, Where } from './places'
 import { ANY_TERMINAL, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf } from './places'
 import type { CopyButton, DrawnBlock } from './render'
-import { fitText, glyphButton } from './render'
 import { entryRuns } from './runs'
 import type { Style } from './theme'
 
@@ -263,61 +262,13 @@ export const drawHandoff = (el: ElementTable, style: Style, { entries }: Extract
   const cardWidth = Math.min(columns, card.span ?? FRAME + inner)
   const room = textRoom(style, cardWidth - FRAME, badgeWidth, button)
   const paint = paintPlaces(style, cards, card.places)
-  const all = entries.length > 1 ? card.copyAll(entries.map(e => e.command).join('\n'), `${key}.all`, `${style.copyIcon} all`) : null
+  const all = entries.length > 1 ? card.copyAll(entries.map(e => e.command).join('\n'), copyAllMark(key), `${style.copyIcon} all`) : null
   return (
     <Box key={key} flexDirection="column" alignSelf="flex-start">
       <Box width={cardWidth} borderStyle="round" borderColor={t.codeComment} paddingX={1} flexDirection="column" rowGap={1}>
         {cards.map((e, i) => drawEntry(el, style, e, tools, { key, i, foldId: `${card.scope}${key}.${i}`, room, badgeWidth, runs, paint, reply: answer => answer }))}
         {all ? <Box key="all" flexDirection="row" justifyContent="flex-end">{all}</Box> : null}
       </Box>
-    </Box>
-  )
-}
-
-export type CalledCard = { id: string; handoff: Extract<Handoff, { ok: true }> }
-
-export type Jump = (id: string) => () => Promise<void>
-
-const waitingLabel = (commands: number): string => `[↑ ${commands === 1 ? 'a command is' : `${commands} commands are`} waiting for you]`
-
-const LIST_INDENT = 2
-
-type Listed = { id: string; key: string; entry: CardEntry; i: number }
-
-const listedRow = (el: ElementTable, style: Style, card: HandoffCard, jump: Jump, runs: boolean, room: number, { id, key, entry, i }: Listed): RenderElement => {
-  const { Box, Button, Text } = el
-  const slash = runnable(entry)
-  const rows = entry.text.split('\n')
-  const shown = fitText(rows.length > 1 ? `${rows[0]} …` : rows[0]!, room)
-  const mark = runMark(card.scope, key, i)
-  const runCell = slash
-    ? [markCell(el, style, card.marks[mark]), card.run(slash, { line: entry.text, key: `pointer.${key}.run${i}`, mark })]
-    : [<Box key="mark" width={runCellWidth(style)} flexShrink={0} />]
-  return (
-    <Box key={`${key}.${i}`} flexDirection="row">
-      {runs ? runCell : null}
-      {style.handoffPrompt ? <Box key="prompt" width={PROMPT_WIDTH} flexShrink={0}><Text dimColor>{PROMPT[entry.kind]}</Text></Box> : null}
-      <Button key={`pointer.${key}.go${i}`} plain label={`go to ${rows[0]}`} onPress={jump(id)}>
-        {commandPieces(style, entry.kind, shown).map((p, n) => <Text key={`p${n}`} color={p.color}>{p.text}</Text>)}
-      </Button>
-    </Box>
-  )
-}
-
-export const drawPointer = (el: ElementTable, style: Style, cards: readonly CalledCard[], card: HandoffCard, jump: Jump, columns: number): RenderElement | null => {
-  const { Box, Button } = el
-  const listed = cards.flatMap(c => c.handoff.entries.map((entry, i) => ({ id: c.id, key: `h${c.id}`, entry: cardOf(entry), i })))
-  if (!listed.length) return null
-  const toggle = card.fold(`${card.scope}h${cards[0]!.id}.pointer`, 'pointer.fold', 'commands')
-  const runs = listed.some(l => runnable(l.entry))
-  const room = Math.max(MIN_COMMAND_ROOM, columns - LIST_INDENT - (runs ? runCellWidth(style) : 0) - (style.handoffPrompt ? PROMPT_WIDTH : 0))
-  return (
-    <Box key="handoff.pointer" flexDirection="column">
-      <Box key="head" flexDirection="row" columnGap={1}>
-        <Button key="pointer" plain dimColor label={waitingLabel(listed.length)} onPress={jump(cards[0]!.id)} />
-        {toggle ? glyphButton(el, cardGlyph(style.listIcon), toggle.element, 'pointer.fold') : null}
-      </Box>
-      {toggle && !toggle.folded ? <Box key="list" flexDirection="column" paddingLeft={LIST_INDENT}>{listed.map(l => listedRow(el, style, card, jump, runs, room, l))}</Box> : null}
     </Box>
   )
 }

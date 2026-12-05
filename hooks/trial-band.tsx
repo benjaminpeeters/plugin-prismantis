@@ -129,7 +129,7 @@ const TINT_SHARE = 0.12
 
 const LEGEND_SHARE = 0.6
 
-const inksOf = (style: Style): Inks => {
+export const inksOf = (style: Style): Inks => {
   const accent = accentOf(style)
   return {
     accent,
@@ -303,7 +303,9 @@ const checkRows = (v: BandView): RenderElement[] =>
 const noteRows = (v: BandView): RenderElement[] =>
   v.run.note.length ? section(v, NOTE_ROW, [{ key: 'row.note', armed: false, body: <v.el.Box flexDirection="column">{commentLines(v, v.run.note, 'note')}</v.el.Box> }]) : []
 
-const tabRows = (v: BandView): RenderElement[] => (v.run.view.tab === 'looks' ? looksRows(v) : checkRows(v))
+const shownTab = (v: BandView): TrialTab => (v.feature.variables.length ? v.run.view.tab : 'checks')
+
+const tabRows = (v: BandView): RenderElement[] => (shownTab(v) === 'looks' ? looksRows(v) : checkRows(v))
 
 export const rowDetail = (feature: TrialSpec, run: TrialRun, focus: string): string | undefined => {
   const row = rowOf(focus)
@@ -386,12 +388,13 @@ const head = (v: BandView): RenderElement => {
 }
 
 const tabsRow = (v: BandView): RenderElement => {
-  const tabs: readonly [TrialTab, string][] = [['looks', 'looks'], ['checks', `checks ${markedRatio(v.feature, v.run)}`]]
+  const looks: [TrialTab, string][] = v.feature.variables.length ? [['looks', 'looks']] : []
+  const tabs: [TrialTab, string][] = [...looks, ['checks', `checks ${markedRatio(v.feature, v.run)}`]]
   return (
     <v.el.Box key="tabs" flexDirection="row" columnGap={1} paddingLeft={GUTTER}>
       {tabs.map(([tab, label]) => (
         <v.el.Button key={tabKey(tab)} plain label={`show the ${tab} (t)`} onPress={() => v.act.tab(tab)}>
-          {chip(v, label, v.run.view.tab === tab)}
+          {chip(v, label, shownTab(v) === tab)}
         </v.el.Button>
       ))}
       <v.el.Button key={LEGEND_KEY} plain label="show or hide what the symbols and keys mean (?)" onPress={v.act.legend}>
@@ -407,7 +410,7 @@ const variableHeight = (v: BandView, variable: TrialVariable): number =>
 const checkHeight = (v: BandView, check: TrialCheck): number => 1 + keptNotes(v.run, check.id)
 
 const bodyHeight = (v: BandView): number =>
-  (v.run.view.tab === 'looks' ? v.feature.variables.map(x => variableHeight(v, x)) : v.feature.checks.map(c => checkHeight(v, c))).reduce((a, b) => a + b, 0) + keptNotes(v.run, null)
+  (shownTab(v) === 'looks' ? v.feature.variables.map(x => variableHeight(v, x)) : v.feature.checks.map(c => checkHeight(v, c))).reduce((a, b) => a + b, 0) + keptNotes(v.run, null)
 
 const legendHeight = (v: BandView): number => legendLines().reduce((sum, line) => sum + linesOf(line, v.columns - 2), 0)
 

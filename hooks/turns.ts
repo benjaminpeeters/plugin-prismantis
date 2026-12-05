@@ -32,33 +32,11 @@ export const stepTexts = (messages: readonly SessionMessage[]): Record<string, t
   return marks
 }
 
-type EndCard = HandoffFlow['ends'][string][number]
-
-export const NO_FLOW: HandoffFlow = { continued: {}, ends: {}, mixed: {} }
+export const NO_FLOW: HandoffFlow = { continued: {}, mixed: {} }
 
 export const nextHandoffOnly = (prev: boolean, toolNames: readonly string[], text: string, tool: string): boolean => {
   if (toolNames.length) return toolNames.every(name => name === tool)
   return text ? false : prev
-}
-
-type FlowTurn = { pending: EndCard[]; followed: EndCard[]; last: string | undefined; handoffOnly: boolean }
-
-const flowStep = (flow: HandoffFlow, turn: FlowTurn, m: SessionMessage, tool: string, refused: ReadonlySet<string>): void => {
-  const text = m.text.trim()
-  const uses = m.toolUses.filter(use => !refused.has(use.tool_use_id))
-  if (text) {
-    if (turn.handoffOnly) flow.continued[text] = true
-    turn.followed.push(...turn.pending)
-    turn.pending = []
-    turn.last = text
-  }
-  turn.pending.push(...uses.filter(use => use.tool === tool).map(use => ({ id: use.tool_use_id, input: use.input })))
-  turn.handoffOnly = nextHandoffOnly(turn.handoffOnly, uses.map(use => use.tool), text, tool)
-}
-
-const closeTurn = (flow: HandoffFlow, turn: FlowTurn | undefined): void => {
-  if (!turn?.last || turn.followed.length === 0) return
-  flow.ends[turn.last] = turn.followed
 }
 
 const repeated = (messages: readonly SessionMessage[]): Set<string> => {
@@ -71,20 +49,21 @@ const repeated = (messages: readonly SessionMessage[]): Set<string> => {
   return again
 }
 
+export const refusedIds = (messages: readonly SessionMessage[]): Set<string> =>
+  new Set(messages.flatMap(m => (m.toolResults ?? []).filter(result => result.isError).map(result => result.tool_use_id)))
+
 export const handoffFlow = (messages: readonly SessionMessage[], tool: string): HandoffFlow => {
-  const flow: HandoffFlow = { continued: {}, ends: {}, mixed: {} }
-  const refused = new Set(messages.flatMap(m => (m.toolResults ?? []).filter(result => result.isError).map(result => result.tool_use_id)))
-  let turn: FlowTurn | undefined
+  const flow: HandoffFlow = { continued: {}, mixed: {} }
+  const refused = refusedIds(messages)
+  let handoffOnly = false
   for (const m of messages) {
-    if (isTurnStart(m)) {
-      closeTurn(flow, turn)
-      turn = { pending: [], followed: [], last: undefined, handoffOnly: false }
-    }
+    if (isTurnStart(m)) handoffOnly = false
     if (m.role === 'user') continue
-    if (turn) flowStep(flow, turn, m, tool, refused)
+    const text = m.text.trim()
+    if (text && handoffOnly) flow.continued[text] = true
+    handoffOnly = nextHandoffOnly(handoffOnly, m.toolUses.filter(use => !refused.has(use.tool_use_id)).map(use => use.tool), text, tool)
   }
-  closeTurn(flow, turn)
-  for (const text of repeated(messages)) if (Object.hasOwn(flow.continued, text) || Object.hasOwn(flow.ends, text)) flow.mixed[text] = true
+  for (const text of repeated(messages)) if (Object.hasOwn(flow.continued, text)) flow.mixed[text] = true
   return withFlow(NO_FLOW, flow)
 }
 
@@ -103,7 +82,6 @@ export const withFlow = (kept: HandoffFlow, found: HandoffFlow): HandoffFlow => 
   const mixed = recent({ ...kept.mixed, ...found.mixed })
   return {
     continued: unmixed({ ...kept.continued, ...found.continued }, mixed),
-    ends: unmixed({ ...kept.ends, ...found.ends }, mixed),
     mixed,
   }
 }
