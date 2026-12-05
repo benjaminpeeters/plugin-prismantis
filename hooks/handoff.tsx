@@ -2,11 +2,12 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { Block } from './markdown'
 import type { CardEntry, CardTools, Line } from './cards'
-import { FRAME, GAPS, MIN_COMMAND_ROOM, PROMPT, PROMPT_WIDTH, SLASH, badgeWidthOf, buttonsWidth, cardGlyph, commandPieces, drawEntry, entryWidth, markCell, paintPlaces, runCellWidth, runMark, runnable, textRoom } from './cards'
+import { FRAME, GAPS, MIN_COMMAND_ROOM, PROMPT, PROMPT_WIDTH, SLASH, badgeWidthOf, cardGlyph, commandPieces, drawEntry, entryWidth, markCell, paintPlaces, runCellWidth, runMark, runnable, textRoom } from './cards'
 import type { Opened, Opening, Places, TerminalWhere, Where } from './places'
 import { ANY_TERMINAL, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf } from './places'
 import type { CopyButton, DrawnBlock } from './render'
 import { fitText, glyphButton } from './render'
+import { entryRuns } from './runs'
 import type { Style } from './theme'
 
 // A ```handoff block lists what the person runs themselves: CLAUDE: lines go in the Claude Code
@@ -256,8 +257,7 @@ export const drawHandoff = (el: ElementTable, style: Style, { entries }: Extract
   const layout = style.handoffCard
   const indent = layout.layout === 'stacked' ? layout.indent : 0
   const badgeWidth = Math.max(...cards.map(e => badgeWidthOf(style, e)))
-  const runs = cards.some(e => runnable(e) !== undefined)
-  const button = buttonsWidth(style, cards.map(e => e.kind), runs)
+  const { runs, buttonWidth: button, tools } = entryRuns(el, style, card, cards)
   const longest = Math.max(0, ...cards.map(e => entryWidth(style, e)))
   const inner = layout.layout === 'column' ? badgeWidth + GAPS + longest + button : Math.max(longest + button + indent, badgeWidth + GAPS + button)
   const cardWidth = Math.min(columns, card.span ?? FRAME + inner)
@@ -267,7 +267,7 @@ export const drawHandoff = (el: ElementTable, style: Style, { entries }: Extract
   return (
     <Box key={key} flexDirection="column" alignSelf="flex-start">
       <Box width={cardWidth} borderStyle="round" borderColor={t.codeComment} paddingX={1} flexDirection="column" rowGap={1}>
-        {cards.map((e, i) => drawEntry(el, style, e, card, { key, i, foldId: `${card.scope}${key}.${i}`, room, badgeWidth, runs, paint, reply: answer => answer }))}
+        {cards.map((e, i) => drawEntry(el, style, e, tools, { key, i, foldId: `${card.scope}${key}.${i}`, room, badgeWidth, runs, paint, reply: answer => answer }))}
         {all ? <Box key="all" flexDirection="row" justifyContent="flex-end">{all}</Box> : null}
       </Box>
     </Box>

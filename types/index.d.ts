@@ -47,6 +47,34 @@ export type ContinuingStep = { turnId: string; index: number; at: number; end?: 
 
 export type HandoffFlow = { continued: Record<string, true>; ends: Record<string, { id: string; input: unknown }[]>; mixed: Record<string, true> }
 
+export type ShellRunner = 'pane' | 'tab' | 'window' | 'background' | 'custom'
+
+export type RunView = 'card' | 'band' | 'pane'
+
+export type ShellLine = { stream: 'stdout' | 'stderr'; text: string }
+
+export type RunFiles = { status: string; err: string; script: string }
+
+export type LostEnding = { ending: 'lost'; error: string } | { ending: 'unstarted'; error: string }
+
+export type BackgroundEnding = { ending: 'exit'; code: number } | { ending: 'stopped' } | LostEnding
+
+export type TerminalEnding = { ending: 'exit'; code: number } | { ending: 'closed' } | LostEnding
+
+export type ShellEnding = BackgroundEnding | TerminalEnding
+
+export type RunCommon = { id: string; command: string; startedAt: number }
+
+export type BackgroundRun = RunCommon & { runner: 'background'; view: RunView; output: ShellLine[]; lineCount: number }
+
+export type TerminalRun = RunCommon & { runner: Exclude<ShellRunner, 'background'>; files: RunFiles; pane?: number }
+
+export type RunningRun = (BackgroundRun | TerminalRun) & { state: 'running' }
+
+export type EndedRun = (BackgroundRun & { state: 'done'; endedAt: number } & BackgroundEnding) | (TerminalRun & { state: 'done'; endedAt: number } & TerminalEnding)
+
+export type ShellRun = RunningRun | EndedRun
+
 declare module 'claude-code' {
   interface EngineInterface {
     prismantis: Prismantis<RenderSurface, RenderElement>
@@ -63,6 +91,7 @@ declare module 'claude-code' {
       trialPicks: Shaped<Record<string, Record<string, number>>>
       notesPicked: Record<string, string>
       notesFolds: Record<string, FoldState>
+      shellRuns: Record<string, ShellRun[]>
       sent: { text: string; at: number }[]
       turnEnds: { durationMs: number; at: number }[]
       replies: { durationMs: number; at: number; text: string }[]

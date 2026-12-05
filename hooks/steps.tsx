@@ -2,10 +2,11 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { Verdict } from '../types'
 import type { CardEntry, CardTools, Line, Painted } from './cards'
-import { BADGE, FRAME, GAPS, accentOf, badgeWidthOf, buttonsWidth, cardGlyph, drawEntry, paintPlaces, placeLabel, runnable, textRoom } from './cards'
+import { BADGE, FRAME, GAPS, accentOf, badgeWidthOf, cardGlyph, drawEntry, paintPlaces, placeLabel, textRoom } from './cards'
 import type { CardKind, Opened, Opening, Places, TerminalWhere, Where } from './places'
 import { CARD_KINDS, HERE, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf, withEntry } from './places'
 import { headingColor, inkOn, softBand, tap, width } from './render'
+import { entryRuns } from './runs'
 import type { StepsMarkerWidth, Style } from './theme'
 
 type StepLines = { text: string; note?: string; warning?: string }
@@ -347,9 +348,9 @@ export const drawSteps = (el: ElementTable, style: Style, set: StepSet, tools: S
   const corner = style.stepsProblem === 'corner' ? CORNER_SLOT : 0
   const card = (e: CardEntry, i: number) => {
     const badgeWidth = badgeWidthOf(style, e)
-    const runs = runnable(e) !== undefined
-    const room = textRoom(style, span - FRAME - beside - corner, badgeWidth, buttonsWidth(style, [e.kind], runs))
-    const entry = drawEntry(el, style, e, tools, { key, i, foldId: `${tools.scope}${key}.${i}`, room, badgeWidth, runs, paint, reply: answer => answerText(set, i, answer) })
+    const { runs, buttonWidth, tools: entryTools } = entryRuns(el, style, tools, [e])
+    const room = textRoom(style, span - FRAME - beside - corner, badgeWidth, buttonWidth)
+    const entry = drawEntry(el, style, e, entryTools, { key, i, foldId: `${tools.scope}${key}.${i}`, room, badgeWidth, runs, paint, reply: answer => answerText(set, i, answer) })
     return (
       <Box key={`c${i}`} flexDirection="row" columnGap={GAPS}>
         {numberColumn(d, e, i)}

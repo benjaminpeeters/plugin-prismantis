@@ -72,6 +72,8 @@ jobs:
         run: git ls-remote --exit-code --tags origin "refs/tags/v$(jq -r .version .claude-plugin/plugin.json)" >/dev/null || { npm --prefix scripts run build:codex && test -z "$(git status --porcelain codex .codex-plugin .agents)"; }
       - name: Render snapshots match
         run: npm --prefix scripts run snapshot
+      - name: Stopping a bg run ends every process it started
+        run: npm --prefix scripts run runs:check
       - name: Node counts stay within baseline (timings reported, not gated)
         run: npm --prefix scripts run bench:check -- --no-time
       - name: Cognitive complexity stays within baseline

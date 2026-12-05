@@ -4,6 +4,7 @@ import type { RunMark } from '../types'
 import type { CardKind, Opening } from './places'
 import { HERE, opensElsewhere } from './places'
 import type { CopyButton } from './render'
+import type { ShellTools } from './runs'
 import { fitText, foldRows, markText, previewBand, shellSegments, softBand, width } from './render'
 import type { PlaceStyle, Style } from './theme'
 
@@ -17,7 +18,9 @@ export type AskButton = (command: string, key: string) => RenderElement | null
 
 export type FillButton = (text: string, label: string, key: string) => RenderElement
 
-export type DetailsFold = (id: string, key: string, noun: string) => { folded: boolean; element: RenderElement } | null
+export type FoldFace = { face: (folded: boolean) => RenderElement; label?: string; close?: string }
+
+export type DetailsFold = (id: string, key: string, noun: string, look?: FoldFace) => { folded: boolean; element: RenderElement } | null
 
 export type LineKind = 'why' | 'expect' | 'failure' | 'warning'
 
@@ -25,7 +28,11 @@ export type Line = { kind: LineKind | null; text: string }
 
 export type CardEntry = { kind: CardKind; text: string; where?: string; opens?: Opening; lines: Line[]; details?: string; answers?: string[] }
 
-export type CardTools = { copy: CopyButton; run: RunButton; ask: AskButton; fill: FillButton; fold: DetailsFold; marks: Readonly<Record<string, RunMark>>; scope: string; places: readonly string[] }
+export type EntryRun = { cell: RenderElement[]; below: RenderElement[] }
+
+export type CardTools = { copy: CopyButton; run: RunButton; ask: AskButton; fill: FillButton; fold: DetailsFold; marks: Readonly<Record<string, RunMark>>; scope: string; places: readonly string[]; shell: ShellTools | null }
+
+export type RunCardTools = CardTools & { entryRun: (e: CardEntry, frame: EntryFrame) => EntryRun }
 
 const SLASH_NAME = '/([\\w:-]+)'
 
@@ -197,16 +204,22 @@ export const buttonsWidth = (style: Style, kinds: readonly CardKind[], runs: boo
   return 2 + width(glyphs) + (runs ? MARK_WIDTH : 0)
 }
 
-const drawButtons = (el: ElementTable, style: Style, e: CardEntry, tools: CardTools, frame: EntryFrame): RenderElement | null => {
-  if (!hasText(e.kind)) return null
-  const { Box } = el
+export const slashCell = (el: ElementTable, style: Style, e: CardEntry, tools: CardTools, frame: EntryFrame): RenderElement[] => {
   const slash = runnable(e)
   const mark = runMark(tools.scope, frame.key, frame.i)
-  const spacer = frame.runs ? <Box key="mark" width={runCellWidth(style)} flexShrink={0} /> : null
+  const button = slash ? tools.run(slash, { line: e.text, key: `${frame.key}.run${frame.i}`, mark }) : null
+  if (slash) return [markCell(el, style, tools.marks[mark]), ...(button ? [button] : [])]
+  return frame.runs ? [<el.Box key="mark" width={runCellWidth(style)} flexShrink={0} />] : []
+}
+
+export const slashEntryRun = (el: ElementTable, style: Style, tools: CardTools) => (e: CardEntry, frame: EntryFrame): EntryRun => ({ cell: slashCell(el, style, e, tools, frame), below: [] })
+
+const drawButtons = (el: ElementTable, e: CardEntry, tools: CardTools, frame: EntryFrame, run: EntryRun): RenderElement | null => {
+  if (!hasText(e.kind)) return null
+  const { Box } = el
   return (
     <Box key="buttons" flexShrink={0} flexDirection="row">
-      {slash ? markCell(el, style, tools.marks[mark]) : spacer}
-      {slash ? tools.run(slash, { line: e.text, key: `${frame.key}.run${frame.i}`, mark }) : null}
+      {run.cell}
       {isCommand(e.kind) ? tools.ask(e.text, `${frame.key}.ask${frame.i}`) : null}
       {tools.copy(e.text, `${frame.key}.copy${frame.i}`)}
     </Box>
@@ -262,11 +275,13 @@ const drawAnswers = (el: ElementTable, e: CardEntry, tools: CardTools, frame: En
   return [<el.Box key="answers" flexDirection="row" flexWrap="wrap" columnGap={1}>{answers.map((answer, n) => tools.fill(frame.reply(answer), answer, `${frame.key}.answer${frame.i}.${n}`))}</el.Box>]
 }
 
-export const drawEntry = (el: ElementTable, style: Style, e: CardEntry, tools: CardTools, frame: EntryFrame): RenderElement => {
+export const drawEntry = (el: ElementTable, style: Style, e: CardEntry, tools: RunCardTools, frame: EntryFrame): RenderElement => {
   const { Box } = el
   const layout = style.handoffCard
+  const run = tools.entryRun(e, frame)
   const body = [
     ...drawText(el, style, e, tools, frame),
+    ...run.below,
     ...e.lines.map((line, n) => drawLine(el, style, line, `n${n}`)),
     ...drawDetails(el, style, e.details, tools.fold, `${frame.key}.${frame.i}`, frame.foldId),
     ...drawAnswers(el, e, tools, frame),
@@ -276,7 +291,7 @@ export const drawEntry = (el: ElementTable, style: Style, e: CardEntry, tools: C
       <Box key={`${frame.key}.${frame.i}`} flexDirection="row" columnGap={GAPS}>
         <Box width={frame.badgeWidth} flexShrink={0}>{drawBadge(el, style, e, frame)}</Box>
         <Box width={0} flexGrow={1} flexDirection="column">{body}</Box>
-        {drawButtons(el, style, e, tools, frame)}
+        {drawButtons(el, e, tools, frame, run)}
       </Box>
     )
   }
@@ -284,7 +299,7 @@ export const drawEntry = (el: ElementTable, style: Style, e: CardEntry, tools: C
     <Box key={`${frame.key}.${frame.i}`} flexDirection="column">
       <Box flexDirection="row" columnGap={GAPS}>
         <Box flexGrow={1}>{drawBadge(el, style, e, frame)}</Box>
-        {drawButtons(el, style, e, tools, frame)}
+        {drawButtons(el, e, tools, frame, run)}
       </Box>
       <Box flexDirection="column" paddingLeft={layout.indent}>{body}</Box>
     </Box>

@@ -300,6 +300,20 @@ export const DECIDED: readonly Decision[] = checkedDecisions([
   { feature: 'notes', variable: 'notesWidth', pick: 'text', decided: '2026-12-04' },
   { feature: 'steps', variable: 'stepsProblem', pick: 'corner', decided: '2026-12-04' },
   { feature: 'steps', variable: 'stepsMarkerWidth', pick: 'two', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunPaneClose', pick: 'stay', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunNumbers', pick: 'dotted', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunMore', pick: 'tail', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunClick', pick: 'all', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunStatus', pick: 'tint', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunMoves', pick: 'status', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunMoveGlyphs', pick: 'tees', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunMoveWords', pick: 'plain', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunLook', pick: 'fill', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunFrameShape', pick: 'single', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunFrameColor', pick: 'dim', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunFill', pick: 'coal', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunLine', pick: 'brief', decided: '2026-12-04' },
+  { feature: 'runs', variable: 'handoffRunPlaceMark', pick: 'purple', decided: '2026-12-04' },
 ])
 
 const refuseDecided = (feature: TrialSpec): void => {

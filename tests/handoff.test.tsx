@@ -124,7 +124,7 @@ test('a reply draws one hand-off card at its end, its entries in the order writt
   await ui.unmount()
 })
 
-test('a slash command entry has a run mark that runs it in the session; a terminal command has none', async ($, on) => {
+test('a slash command entry has a run mark that runs it in the session; a terminal command has none while every runner is switched off', { options: { handoffRunPane: false, handoffRunWindow: false, handoffRunBackground: false } }, async ($, on) => {
   const ran: { command: string; args: string }[] = []
   on('command.run', (_$, e) => {
     ran.push({ command: e.command, args: e.args })

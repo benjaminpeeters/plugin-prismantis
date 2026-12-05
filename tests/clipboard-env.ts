@@ -17,8 +17,8 @@ export const startSession = async ($: Engine, on: On) => {
   await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
 }
 
-export const runResult = (exitCode: number, stderr = '') =>
-  ({ value: { exitCode, stdout: '', stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+export const runResult = (exitCode: number, stderr = '', stdout = '') =>
+  ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
 
 export const recordCopies = (on: On) => {
   const copies: string[] = []

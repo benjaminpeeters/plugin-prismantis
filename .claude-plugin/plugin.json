@@ -580,6 +580,228 @@
       "description": "Draw each command in a hand-off card on a band that runs to the card's right edge, like inline code (fork). The band is the theme's background tinted toward its text color, so it needs a preset theme; mono and a theme without a known background draw no band.",
       "default": true
     },
+    "handoffRunPane": {
+      "type": "boolean",
+      "title": "Hand-off run button: pane",
+      "description": "Give terminal commands in a hand-off card a pane button (fork). Every terminal command of a hand-off card and every terminal step of a step card shows the same run buttons, the ones switched on here; Claude never picks a runner. It runs the command in a WezTerm pane on the left of Claude Code: typed into the lowest left pane when that pane is an idle shell (no program running in it, as ps tells), otherwise in a new pane split under it, or on the left of Claude Code when there is none; the card shows ⋯ and ↗ (go to it) while it runs, then its exit code. Needs Claude Code running in WezTerm. Like every run button, a press runs the command shown, outside Claude Code's sandbox and permissions, as if you had pasted it.",
+      "default": true
+    },
+    "handoffRunTab": {
+      "type": "boolean",
+      "title": "Hand-off run button: tab",
+      "description": "Give terminal commands in a hand-off card a tab button (fork). Every terminal command of a hand-off card and every terminal step of a step card shows the same run buttons, the ones switched on here; Claude never picks a runner. It runs the command in a new WezTerm tab, with ↗ to go to it while it runs, then its exit code in the card. Needs Claude Code running in WezTerm. A press runs the command outside Claude Code's sandbox and permissions.",
+      "default": false
+    },
+    "handoffRunWindow": {
+      "type": "boolean",
+      "title": "Hand-off run button: terminal window",
+      "description": "Give terminal commands in a hand-off card a window button (fork). Every terminal command of a hand-off card and every terminal step of a step card shows the same run buttons, the ones switched on here; Claude never picks a runner. It runs the command in a new window of your default terminal, with its default settings: xdg-terminal-exec, else x-terminal-emulator on Linux, Terminal on macOS. The card shows its exit code; it cannot go to the window. A press runs the command outside Claude Code's sandbox and permissions.",
+      "default": true
+    },
+    "handoffRunBackground": {
+      "type": "boolean",
+      "title": "Hand-off run button: background",
+      "description": "Give terminal commands in a hand-off card a bg button (fork). Every terminal command of a hand-off card and every terminal step of a step card shows the same run buttons, the ones switched on here; Claude never picks a runner. It runs the command with no terminal, in a session of its own, and its output shows live in the card, the last 3 lines with the rest folded, then its exit code; ■ stops it, ↧ band moves the output above the prompt and ↦ pane into a side pane, ↥ card brings it back. The run button pressed last is marked (handoffRunPlaceMark), so the card shows where the run ran. A command that reads the terminal, such as sudo asking for a password, fails in the card with its own message: use the pane button for it. A press runs the command unseen, outside Claude Code's sandbox and permissions.",
+      "default": true
+    },
+    "handoffRunLook": {
+      "type": "string",
+      "title": "Hand-off run output lines",
+      "description": "How the output lines of a background run stand apart (fork): fill (a background colour of their own, set by handoffRunFill, no frame; mono draws the frame) or frame (a frame, set by handoffRunFrameShape and handoffRunFrameColor, no background).",
+      "default": "fill",
+      "options": [
+        "fill",
+        "frame"
+      ]
+    },
+    "handoffRunFrameShape": {
+      "type": "string",
+      "title": "Hand-off run frame shape",
+      "description": "The shape of the frame round the output lines with handoffRunLook frame (fork): single (square corners), round (round corners, like the card), bold, double, classic (plain + - | characters) or left (no frame, a │ bar down the left of the lines).",
+      "default": "single",
+      "options": [
+        "single",
+        "round",
+        "bold",
+        "double",
+        "classic",
+        "left"
+      ]
+    },
+    "handoffRunFrameColor": {
+      "type": "string",
+      "title": "Hand-off run frame colour",
+      "description": "The colour of the frame round the output lines with handoffRunLook frame (fork): dim (dim grey, fainter than the card border), accent (the theme's accent), card (the card's own border colour) or distinct (the theme's heading colour, unlike the card border).",
+      "default": "dim",
+      "options": [
+        "dim",
+        "accent",
+        "card",
+        "distinct"
+      ]
+    },
+    "handoffRunFill": {
+      "type": "string",
+      "title": "Hand-off run output colour",
+      "description": "The colour behind the output lines of a background run with handoffRunLook fill (fork): accent (tinted with the theme's accent), a terminal black (black #0c0c0c, coal #121212, charcoal #1a1a1a, ink #181825, night: the theme's background darkened), a tint of a theme colour (grey, link, heading, string, added, removed, number) or a light fixed hue (red, orange, yellow, green, teal, blue, violet, pink).",
+      "default": "coal",
+      "options": [
+        "accent",
+        "black",
+        "coal",
+        "charcoal",
+        "ink",
+        "night",
+        "grey",
+        "link",
+        "heading",
+        "string",
+        "added",
+        "removed",
+        "number",
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "teal",
+        "blue",
+        "violet",
+        "pink"
+      ]
+    },
+    "handoffRunNumbers": {
+      "type": "string",
+      "title": "Hand-off run line numbers",
+      "description": "Each output line's number in the run, dim, before it (fork): dotted (42 ┊ text), off, bar (42│ text) or thin (42▏ text).",
+      "default": "dotted",
+      "options": [
+        "dotted",
+        "off",
+        "bar",
+        "thin"
+      ]
+    },
+    "handoffRunStatus": {
+      "type": "string",
+      "title": "Hand-off run status line background",
+      "description": "The background behind a run's status line, and nothing else (fork): none, soft (a faint grey band), strong (a clearer grey band) or tint (a band tinted with the theme's accent).",
+      "default": "tint",
+      "options": [
+        "none",
+        "soft",
+        "strong",
+        "tint"
+      ]
+    },
+    "handoffRunLine": {
+      "type": "string",
+      "title": "Hand-off run status line text",
+      "description": "What the status line of a run says; it names no place, as the run button pressed last is marked instead (handoffRunPlaceMark), and it is never cut (fork): brief (✓ exit 0 · 0.4 s · ended at 18:28), compact (✓ 0 · 0.4 s · 18:28), icons (✓ 0.4 s) or two (✓ exit 0, with took 0.4 s · ended at 18:28 dim on the line under it).",
+      "default": "brief",
+      "options": [
+        "brief",
+        "compact",
+        "icons",
+        "two"
+      ]
+    },
+    "handoffRunPlaceMark": {
+      "type": "string",
+      "title": "Hand-off run place mark",
+      "description": "How the run button pressed last on a terminal command is marked, which shows where its run ran (fork): purple (purple #b48ead and bold), chip (inverse, a filled chip), bold (bold and underlined), dot (a ● before it) or accent (the theme's accent colour, bold).",
+      "default": "purple",
+      "options": [
+        "purple",
+        "chip",
+        "bold",
+        "dot",
+        "accent"
+      ]
+    },
+    "handoffRunMoves": {
+      "type": "string",
+      "title": "Hand-off run move buttons",
+      "description": "Where the buttons that move a background run to the band above the prompt, to a side pane and back to the card sit (fork): status (at the right end of its status line), column (stacked in a narrow column left of the output lines) or aside (stacked in a narrow column right of them).",
+      "default": "status",
+      "options": [
+        "status",
+        "column",
+        "aside"
+      ]
+    },
+    "handoffRunMoveGlyphs": {
+      "type": "string",
+      "title": "Hand-off run move button icons",
+      "description": "The icon on the buttons that move a background run to the band above the prompt, to the side pane and back to the card (fork): tees (↧ band, ↦ pane, ↥ card), bars (⤓ ⇥ ⤒), hollow (⇩ ⇨ ⇧), places (▁ bottom, ▕ right edge, ▔ top), tacks (⊥ ⊣ ⊤) or none.",
+      "default": "tees",
+      "options": [
+        "tees",
+        "bars",
+        "hollow",
+        "places",
+        "tacks",
+        "none"
+      ]
+    },
+    "handoffRunMoveWords": {
+      "type": "string",
+      "title": "Hand-off run move button words",
+      "description": "How the word (band, pane, card) on the move buttons looks (fork): plain (dim beside the icon), brackets ([band]), chip (on a filled chip), underline, or none (the icon alone; with handoffRunMoveGlyphs none the word stays).",
+      "default": "plain",
+      "options": [
+        "plain",
+        "brackets",
+        "chip",
+        "underline",
+        "none"
+      ]
+    },
+    "handoffRunMore": {
+      "type": "string",
+      "title": "Hand-off run show-all control",
+      "description": "How the control that opens the kept output of a background run (its last 200 lines) draws, once it has more than the last 3 (fork): tail (a dim ⋯ N more at the end of the last line), button (a [ show all N lines ] button under the lines, or [ show the last 200 of N lines ] once a run printed more), earlier (a dim ↑ N earlier lines line above them), corner (a small ⋯ N at the right end of the status line) or arrow (a ▸ before the status line, ▾ once open).",
+      "default": "tail",
+      "options": [
+        "tail",
+        "button",
+        "earlier",
+        "corner",
+        "arrow"
+      ]
+    },
+    "handoffRunClick": {
+      "type": "string",
+      "title": "Hand-off run output click",
+      "description": "What a click anywhere in the output box of a background run does (fork): all (shows the kept output, its last 200 lines, a second click the last 3 again), none, or fold (hides the lines behind one ▸ N output lines hidden line, a second click shows them).",
+      "default": "all",
+      "options": [
+        "all",
+        "none",
+        "fold"
+      ]
+    },
+    "handoffRunPaneClose": {
+      "type": "string",
+      "title": "Hand-off run pane after the run",
+      "description": "What the side pane a background run was moved to (↦ pane) does when the run ends (fork): stay (it stays open until you close it), or close (if the pane never had the keyboard from the start of the run to its end, it closes and the output goes back to the card).",
+      "default": "stay",
+      "options": [
+        "stay",
+        "close"
+      ]
+    },
+    "handoffRunCommand": {
+      "type": "string",
+      "title": "Hand-off custom runner",
+      "description": "The program and its arguments that open a terminal for a run, separated by spaces, {cwd} standing for the session's folder (fork). Set, it gives terminal commands one more run button, named by handoffRunName; prismantis adds the arguments that run the command in your shell after it, as wezterm cli spawn -- takes a program. Example: wezterm cli spawn --new-window --cwd {cwd} --. Empty draws no such button.",
+      "default": ""
+    },
+    "handoffRunName": {
+      "type": "string",
+      "title": "Hand-off custom runner name",
+      "description": "The word on the custom runner's button, such as drop-down (fork). One word; used while handoffRunCommand is set.",
+      "default": "custom"
+    },
     "drafts": {
       "type": "boolean",
       "title": "Draft cards",

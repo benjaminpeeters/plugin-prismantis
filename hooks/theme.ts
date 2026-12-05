@@ -9,6 +9,8 @@ import { PRESET_BACKGROUNDS, PRESET_NAMES, PRESETS } from './presets'
 import { MARK_LOOKS, width } from './render'
 import type { Shape, Terminal } from './rtl'
 import { TERMINALS } from './rtl'
+import type { Runner } from './shell'
+import { templateOf } from './shell'
 
 export const HANDOFF_LAYOUTS = ['column', 'stacked'] as const
 
@@ -29,6 +31,64 @@ export const PLACE_STYLES = ['underline', 'chip', 'tint', 'text'] as const
 export type PlaceStyle = (typeof PLACE_STYLES)[number]
 
 export type HandoffCardLayout = { layout: 'column' } | { layout: 'stacked'; indent: number }
+
+export const RUN_LOOKS = ['fill', 'frame'] as const
+
+export type RunLook = (typeof RUN_LOOKS)[number]
+
+export const RUN_FILLS = ['accent', 'black', 'coal', 'charcoal', 'ink', 'night', 'grey', 'link', 'heading', 'string', 'added', 'removed', 'number', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'violet', 'pink'] as const
+
+export type RunFill = (typeof RUN_FILLS)[number]
+
+export const RUN_STATUSES = ['none', 'soft', 'strong', 'tint'] as const
+
+export type RunStatus = (typeof RUN_STATUSES)[number]
+
+export const RUN_LINES = ['brief', 'compact', 'icons', 'two'] as const
+
+export type RunLine = (typeof RUN_LINES)[number]
+
+export const RUN_PLACE_MARKS = ['purple', 'chip', 'bold', 'dot', 'accent'] as const
+
+export type RunPlaceMark = (typeof RUN_PLACE_MARKS)[number]
+
+export const RUN_GLYPHS = ['tees', 'bars', 'hollow', 'places', 'tacks', 'none'] as const
+
+export type RunGlyphs = (typeof RUN_GLYPHS)[number]
+
+export const RUN_WORDS = ['plain', 'brackets', 'chip', 'underline', 'none'] as const
+
+export type RunWords = (typeof RUN_WORDS)[number]
+
+export const RUN_FRAME_SHAPES = ['single', 'round', 'bold', 'double', 'classic', 'left'] as const
+
+export type RunFrameShape = (typeof RUN_FRAME_SHAPES)[number]
+
+export const RUN_FRAME_COLORS = ['dim', 'accent', 'card', 'distinct'] as const
+
+export type RunFrameColor = (typeof RUN_FRAME_COLORS)[number]
+
+export const RUN_NUMBERS = ['dotted', 'off', 'bar', 'thin'] as const
+
+export type RunNumbers = (typeof RUN_NUMBERS)[number]
+
+export const RUN_MORES = ['tail', 'button', 'earlier', 'corner', 'arrow'] as const
+
+export type RunMore = (typeof RUN_MORES)[number]
+
+export const RUN_MOVES = ['status', 'column', 'aside'] as const
+
+export type RunMoves = (typeof RUN_MOVES)[number]
+
+export const RUN_CLICKS = ['all', 'none', 'fold'] as const
+
+export type RunClick = (typeof RUN_CLICKS)[number]
+
+export const RUN_PANE_CLOSES = ['stay', 'close'] as const
+
+export type RunPaneClose = (typeof RUN_PANE_CLOSES)[number]
+
+export type HandoffRun = { runners: readonly Runner[]; look: RunLook; frameShape: RunFrameShape; frameColor: RunFrameColor; fill: RunFill; numbers: RunNumbers; status: RunStatus; line: RunLine; placeMark: RunPlaceMark; more: RunMore; moves: RunMoves; glyphs: RunGlyphs; words: RunWords; click: RunClick; paneClose: RunPaneClose }
 
 export const TOKENS = [
   'accent', 'heading', 'strong', 'emphasis', 'inlineCode', 'codeText', 'codeCommand', 'codeFlag', 'codeString', 'codeComment',
@@ -110,6 +170,7 @@ export type Style = {
   stepsProblem: StepsProblem
   stepsMarkerWidth: StepsMarkerWidth
   placeStyle: PlaceStyle
+  handoffRun: HandoffRun
   drafts: boolean
   copyIcon: string
   runIcon: string
@@ -154,7 +215,7 @@ export const RANDOM_THEMES: readonly string[] = PRESET_NAMES.filter(t => !/latte
 
 export const FORK_OPTIONS = [
   'diffWidth', 'diffFold', 'diffTint', 'diffWordTint', 'proseCap', 'toolWidth', 'diffToggle', 'stepMark', 'editErrors', 'editRow', 'createdStyle',
-  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'steps', 'stepsTitle', 'stepsProblem', 'stepsMarkerWidth', 'placeStyle', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'listIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
+  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'handoffRunPane', 'handoffRunTab', 'handoffRunWindow', 'handoffRunBackground', 'handoffRunCommand', 'handoffRunName', 'handoffRunLook', 'handoffRunFrameShape', 'handoffRunFrameColor', 'handoffRunFill', 'handoffRunNumbers', 'handoffRunStatus', 'handoffRunLine', 'handoffRunPlaceMark', 'handoffRunMore', 'handoffRunMoves', 'handoffRunMoveGlyphs', 'handoffRunMoveWords', 'handoffRunClick', 'handoffRunPaneClose', 'steps', 'stepsTitle', 'stepsProblem', 'stepsMarkerWidth', 'placeStyle', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'listIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
   'releaseNotes', 'notesTerms', 'notesHidden', 'notesPlatforms', 'notesCommandColor', 'notesKind', 'notesTagStyle', 'notesAdded', 'notesSmallTags', 'notesPlatformMark', 'notesWidth', 'notesAsk',
 ] as const
 
@@ -297,6 +358,35 @@ export const pickTheme = (value: unknown, random = Math.random): string => {
 export const stackedIndent = (options: PluginOptions): number =>
   wholeNumber(options.handoffIndent, 0, 8, 'handoffLayout is stacked, so handoffIndent must be a whole number of columns from 0 to 8')
 
+const handoffRun = (options: PluginOptions): HandoffRun => {
+  const on = { pane: flag(options, 'handoffRunPane'), tab: flag(options, 'handoffRunTab'), window: flag(options, 'handoffRunWindow'), background: flag(options, 'handoffRunBackground') }
+  const template = templateOf(text(options, 'handoffRunCommand'))
+  const customName = text(options, 'handoffRunName')
+  const looks = {
+    look: choice(options, 'handoffRunLook', RUN_LOOKS),
+    frameShape: choice(options, 'handoffRunFrameShape', RUN_FRAME_SHAPES),
+    frameColor: choice(options, 'handoffRunFrameColor', RUN_FRAME_COLORS),
+    fill: choice(options, 'handoffRunFill', RUN_FILLS),
+    numbers: choice(options, 'handoffRunNumbers', RUN_NUMBERS),
+    status: choice(options, 'handoffRunStatus', RUN_STATUSES),
+    line: choice(options, 'handoffRunLine', RUN_LINES),
+    placeMark: choice(options, 'handoffRunPlaceMark', RUN_PLACE_MARKS),
+    more: choice(options, 'handoffRunMore', RUN_MORES),
+    moves: choice(options, 'handoffRunMoves', RUN_MOVES),
+    glyphs: choice(options, 'handoffRunMoveGlyphs', RUN_GLYPHS),
+    words: choice(options, 'handoffRunMoveWords', RUN_WORDS),
+    click: choice(options, 'handoffRunClick', RUN_CLICKS),
+    paneClose: choice(options, 'handoffRunPaneClose', RUN_PANE_CLOSES),
+  }
+  const [program, ...args] = template
+  if (program !== undefined && (!customName || /\s/.test(customName))) return fail('handoffRunCommand is set, so handoffRunName must be one word for its button', options.handoffRunName)
+  const runners: Runner[] = [
+    ...(['pane', 'tab', 'window', 'background'] as const).filter(kind => on[kind]).map(kind => ({ kind })),
+    ...(program === undefined ? [] : [{ kind: 'custom' as const, template: [program, ...args] as const, name: customName }]),
+  ]
+  return { runners, ...looks }
+}
+
 export const resolveStyle = (options: PluginOptions): Style => {
   const handoffLayout = choice(options, 'handoffLayout', HANDOFF_LAYOUTS)
   const preset = (PRESET_NAMES as string[]).includes(String(options.theme)) ? (String(options.theme) as PresetName) : 'catppuccin-mocha'
@@ -364,6 +454,7 @@ export const resolveStyle = (options: PluginOptions): Style => {
     stepsProblem: choice(options, 'stepsProblem', STEPS_PROBLEMS),
     stepsMarkerWidth: choice(options, 'stepsMarkerWidth', STEPS_MARKER_WIDTHS),
     placeStyle: choice(options, 'placeStyle', PLACE_STYLES),
+    handoffRun: handoffRun(options),
     drafts: flag(options, 'drafts'),
     copyIcon: glyph(options, 'copyIcon'),
     runIcon: glyph(options, 'runIcon'),

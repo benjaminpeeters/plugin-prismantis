@@ -9,7 +9,7 @@ import { mathOf } from './latex'
 import { CONTROL, displayText, inlineText, isWebLink, nestedBlocks, texText } from './markdown'
 import type { Flow } from './rtl'
 import { LTR_BLANK, ROW_MARK, ROW_MARK_TEXT, WALL, codeVisual, commentTail, commentVisual, containsRtl, flow, hasRtl, heldCell, listMarker, opensLatin, terminalLine } from './rtl'
-import type { Side, Style, Theme, Tint } from './theme'
+import type { RunFill, Side, Style, Theme, Tint } from './theme'
 import type { PrismToken } from './vendor/prism.js'
 import { languages, tokenize } from './vendor/prism.js'
 
@@ -2492,6 +2492,68 @@ export const previewBand = (theme: Theme, background?: string): string | undefin
   let share = BAND_SHARE
   while (share > BAND_FLOOR && inks.some(c => contrast(c, tint(base, text, share)!) < TEXT_CONTRAST)) share = stepped(share, -0.01)
   return tint(base, text, share)
+}
+
+const FILL_APART = 24
+
+const apart = (a: string, b: string): number => Math.hypot(...channels(a).map((v, i) => v - channels(b)[i]!))
+
+const FILL_MOST = 0.7
+
+const shareApart = (theme: Theme, background: string | undefined, hue: string, most: number): number | undefined => {
+  const band = previewBand(theme, background)
+  if (band === undefined || !HEX.test(hue) || !theme.codeText) return undefined
+  const base = groundOf(theme.codeText, background)
+  let share = 0.02
+  while (share < most && (contrast(tint(base, hue, share)!, base) < BAND_STEP || apart(tint(base, hue, share)!, band) < FILL_APART)) share = stepped(share, 0.01)
+  return share
+}
+
+const tintApart = (theme: Theme, background: string | undefined, hue: string | undefined, most: number, deeper = 0): string | undefined => {
+  if (!hue || !theme.codeText) return undefined
+  const share = shareApart(theme, background, hue, most)
+  return share === undefined ? undefined : tint(groundOf(theme.codeText, background), hue, Math.min(share + deeper, FILL_MOST))
+}
+
+type FillSource = { role: keyof Theme } | { hex: string } | { exact: string } | { night: number }
+
+const FILL_SOURCES: Readonly<Record<RunFill, FillSource>> = {
+  accent: { role: 'accent' },
+  grey: { role: 'codeText' },
+  link: { role: 'link' },
+  heading: { role: 'heading' },
+  string: { role: 'codeString' },
+  added: { role: 'diffAdded' },
+  removed: { role: 'diffRemoved' },
+  number: { role: 'number' },
+  black: { exact: '#0c0c0c' },
+  coal: { exact: '#121212' },
+  charcoal: { exact: '#1a1a1a' },
+  ink: { exact: '#181825' },
+  night: { night: 0.45 },
+  red: { hex: '#f05d5e' },
+  orange: { hex: '#f39c4a' },
+  yellow: { hex: '#e8c547' },
+  green: { hex: '#5cc56a' },
+  teal: { hex: '#3fbfb0' },
+  blue: { hex: '#4f8ff7' },
+  violet: { hex: '#9b72f2' },
+  pink: { hex: '#ef6fae' },
+}
+
+export const runFill = (theme: Theme, background: string | undefined, fill: RunFill): string | undefined => {
+  const source = FILL_SOURCES[fill]
+  if (previewBand(theme, background) === undefined) return undefined
+  if ('exact' in source) return source.exact
+  if ('night' in source) return background && HEX.test(background) ? tint(background, '#000000', source.night) : undefined
+  return tintApart(theme, background, 'role' in source ? theme[source.role] : source.hex, FILL_MOST)
+}
+
+const STATUS_SHARES = { soft: 0.04, strong: 0.12 } as const
+
+export const statusBand = (theme: Theme, background: string | undefined, status: 'soft' | 'strong' | 'tint'): string | undefined => {
+  if (status === 'tint') return tintApart(theme, background, theme.accent, BAND_MOST, 0.06)
+  return shade(theme.codeText, background, STATUS_SHARES[status])
 }
 
 const PREVIEW_ROW = 4

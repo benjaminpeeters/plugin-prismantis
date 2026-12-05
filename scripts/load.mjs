@@ -17,6 +17,7 @@ export const load = async () => {
         "export { renderBlocks, renderDiffCard } from './hooks/render.tsx'",
         "export { mermaidText, boxArt, drawDiagrams } from './hooks/mermaid.tsx'",
         "export { resolveStyle } from './hooks/theme.ts'",
+        "export { backgroundArgv } from './hooks/shell.ts'",
       ].join('\n'),
       resolveDir: ROOT,
       loader: 'ts',

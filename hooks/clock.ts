@@ -9,10 +9,15 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 const two = (n: number) => String(n).padStart(2, '0')
 
-export const clockText = (at: number, now: number, clock: Clock): string => {
+export const timeText = (at: number, clock: Clock): string => {
   const d = new Date(at)
   const h = d.getHours()
-  const time = clock === '12h' ? `${h % 12 === 0 ? 12 : h % 12}:${two(d.getMinutes())} ${h < 12 ? 'AM' : 'PM'}` : `${two(h)}:${two(d.getMinutes())}`
+  return clock === '12h' ? `${h % 12 === 0 ? 12 : h % 12}:${two(d.getMinutes())} ${h < 12 ? 'AM' : 'PM'}` : `${two(h)}:${two(d.getMinutes())}`
+}
+
+export const clockText = (at: number, now: number, clock: Clock): string => {
+  const d = new Date(at)
+  const time = timeText(at, clock)
   const today = new Date(now)
   const isToday = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate()
   return isToday ? time : `${MONTHS[d.getMonth()]} ${d.getDate()} ${time}`

@@ -14,11 +14,15 @@ import { DIFF_PALETTES, DIFFS_TEXT, paletteOptions } from './diff-palettes'
 import { COMPACT_STEPS, NOTHING_TO_COMPACT, RESUME_PROMPT, keptLine, keptMessages, pinnedOutside, withGuidance } from './compaction'
 import { drawDraft, isDraftLang } from './draft'
 import type { AskButton, DetailsFold, FillButton, RunButton, RunTarget, SlashCommand } from './cards'
-import { cardGlyph } from './cards'
+import { accentOf, cardGlyph } from './cards'
 import type { CalledCard, Handoff, HandoffCard } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawPointer, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
+import type { BackgroundShellRun, MarkedFace, ShellAction, ShellButton, ShellTools } from './runs'
+import { drawLiveRun, moveButtons, moveFace } from './runs'
+import type { Afterwards, Launcher, PanePlan, TerminalRunner } from './shell'
+import { LAUNCHER_NAMES, NO_PARTIAL, LIST_ARGV, MACOS_LAUNCHER, backgroundArgv, customArgv, gotoArgv, isIdleShell, paneArgv, paneIdOf, panePlan, pathDirs, psArgv, reuseLine, posixShell, runFiles, runScript, runsDir, sendTextArgv, statusEnds, tabArgv, terminalArgv, windowArgv, withPiece, withRest } from './shell'
 import type { Opening, PlaceKind, Places } from './places'
-import type { BandSite, ContinuingStep, FoldState, RunMark, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
+import type { BandSite, BackgroundEnding, ContinuingStep, FoldState, LostEnding, RunFiles, RunMark, RunView, RunningRun, ShellRun, TerminalEnding, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
 import type { StepProblem, StepSet, StepTools } from './steps'
 import { STEPS_SAMPLE, STEPS_TOOL, STEPS_TOOL_SPEC, cycled, drawSteps, statusKey, stepsOpenings, stepsResult, toolSteps } from './steps'
 import type { TrialFeature, TrialShown, TrialSpec, TrialView } from './trials'
@@ -115,6 +119,9 @@ const stepsStatus = atom({ plugin: 'prismantis', key: 'stepsStatus' } as const, 
 const STATUSES_KEPT = 500
 
 const RUNS_KEPT = 500
+const shellRuns = atom({ plugin: 'prismantis', key: 'shellRuns' } as const, {} as Record<string, ShellRun[]>)
+const SHELL_ENTRIES_KEPT = 200
+const RUNS_PER_ENTRY = 5
 const flowState = atom({ plugin: 'prismantis', key: 'handoffFlow' } as const, NO_FLOW)
 const continuingSteps = atom({ plugin: 'prismantis', key: 'continuingSteps' } as const, [] as ContinuingStep[])
 const placeOrder = atom({ plugin: 'prismantis', key: 'placeOrder' } as const, [] as string[])
@@ -178,8 +185,19 @@ const firstDrawn = async ($: EngineInterface, id: string): Promise<number> => {
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-const keepLast = <T,>(record: Readonly<Record<string, T>>, key: string, value: T, max: number): Record<string, T> =>
-  Object.fromEntries([...Object.entries(record).filter(([k]) => k !== key), [key, value]].slice(-max))
+const dropOldest = <T,>(items: readonly T[], max: number, pinned: (item: T) => boolean): T[] => {
+  let over = items.length - max
+  return items.filter(item => {
+    if (over <= 0 || pinned(item)) return true
+    over--
+    return false
+  })
+}
+
+const keepLast = <T,>(record: Readonly<Record<string, T>>, key: string, value: T, max: number, pinned: (value: T) => boolean = () => false): Record<string, T> => {
+  const older = Object.entries(record).filter(([k]) => k !== key)
+  return Object.fromEntries([...dropOldest(older, max - 1, ([, value]) => pinned(value)), [key, value]])
+}
 
 const markRun = ($: EngineInterface, mark: string, result: RunMark) =>
   update($, handoffRuns, runs => keepLast(runs, mark, result, RUNS_KEPT))
@@ -203,6 +221,295 @@ const askButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['res
 const replyGlyph = (style: Style, row: { first: boolean; continued: boolean; isSummary: boolean }): string => {
   if (!row.first || row.continued) return ' '
   return row.isSummary ? style.thinkingIcon : style.replyIcon
+}
+
+type ShellLive = { streams: Map<string, () => void>; stopping: Set<string>; ticker: { cancel: () => void } | null; focused: Set<string> }
+
+const shellLive: ShellLive = { streams: new Map(), stopping: new Set(), ticker: null, focused: new Set() }
+
+type BackgroundRunning = Extract<RunningRun, { runner: 'background' }>
+
+const holdsRunning = (list: readonly ShellRun[]): boolean => list.some(r => r.state === 'running')
+
+const endedTrimmed = (list: readonly ShellRun[], max: number): ShellRun[] => dropOldest([...list].reverse(), max, run => run.state === 'running').reverse()
+
+const addRun = ($: EngineInterface, mark: string, run: RunningRun) =>
+  update($, shellRuns, all => keepLast(all, mark, endedTrimmed([run, ...(all[mark] ?? [])], RUNS_PER_ENTRY), SHELL_ENTRIES_KEPT, holdsRunning))
+
+const withRunning = ($: EngineInterface, mark: string, id: string, change: (run: RunningRun) => ShellRun) =>
+  update($, shellRuns, all => {
+    const list = all[mark]
+    if (!list?.some(r => r.id === id && r.state === 'running')) return all
+    return { ...all, [mark]: list.map(r => (r.id === id && r.state === 'running' ? change(r) : r)) }
+  })
+
+const endBackground = async ($: EngineInterface, mark: string, id: string, ending: BackgroundEnding) => {
+  const endedAt = await $.clock.now()
+  await withRunning($, mark, id, r => (r.runner === 'background' ? { ...r, state: 'done', endedAt, ...ending } : r))
+}
+
+const endTerminal = async ($: EngineInterface, mark: string, id: string, ending: TerminalEnding) => {
+  const endedAt = await $.clock.now()
+  const run = (await read($, shellRuns))[mark]?.find(r => r.id === id)
+  if (run !== undefined && run.runner !== 'background') await dropRunFiles($, run.files)
+  await withRunning($, mark, id, r => (r.runner === 'background' ? r : { ...r, state: 'done', endedAt, ...ending }))
+}
+
+const runsDirFor = async ($: EngineInterface, session: string): Promise<string> => runsDir((await $.env.get('TMPDIR')) ?? '/tmp', session)
+
+const dropRunFiles = async ($: EngineInterface, files: RunFiles): Promise<void> => {
+  for (const path of [files.status, files.err, files.script]) if (await $.fs.exists(path)) await $.fs.remove(path)
+}
+
+const dropRunsDir = async ($: EngineInterface, session: string): Promise<void> => {
+  const dir = await runsDirFor($, session)
+  if (!(await $.fs.exists(dir))) return
+  for (const entry of await $.fs.list(dir)) await $.fs.remove(`${dir}/${entry.name}`)
+  await $.fs.remove(dir)
+}
+
+const openRuns = (all: Readonly<Record<string, readonly ShellRun[]>>) =>
+  Object.entries(all).flatMap(([mark, list]) => list.filter(r => r.state === 'running').map(run => ({ mark, run })))
+
+const tickShell = async ($: EngineInterface): Promise<void> => {
+  const open = openRuns(await read($, shellRuns))
+  if (!open.length) {
+    shellLive.ticker?.cancel()
+    shellLive.ticker = null
+    return
+  }
+  if (open.some(o => o.run.runner === 'background' && o.run.view !== 'card')) $.ui.invalidate('ui.render')
+  await noteFocus($, open.flatMap(o => (o.run.runner === 'background' && o.run.view === 'pane' ? [o.run.id] : [])))
+  for (const { mark, run } of open) {
+    if (run.runner === 'background') continue
+    const file = run.files.status
+    if (!(await $.fs.exists(file))) {
+      const error = `its status file ${file} is gone, so how it ended is unknown`
+      await endTerminal($, mark, run.id, { ending: 'lost', error })
+      $.ui.toast(`Stopped following ${run.command.split('\n')[0]}: ${error}`)
+      continue
+    }
+    const end = statusEnds(await $.fs.read(file)).get(run.id)
+    if (end !== undefined) await endTerminal($, mark, run.id, end === 'closed' ? { ending: 'closed' } : { ending: 'exit', code: end })
+  }
+}
+
+const watchShell = ($: EngineInterface) => {
+  shellLive.ticker ??= $.clock.every(1000, () => void tickShell($).catch((err: unknown) => $.ui.toast(`Could not check the runs: ${reasonOf(err)}`)))
+}
+
+const backgroundEnding = (ended: { code: number | null; signal: string | null }, stopped: boolean): BackgroundEnding => {
+  if (ended.signal !== null) return stopped ? { ending: 'stopped' } : { ending: 'lost', error: `ended by ${ended.signal}` }
+  if (ended.code !== null) return { ending: 'exit', code: ended.code }
+  return { ending: 'unstarted', error: 'ended with neither an exit code nor a signal' }
+}
+
+const storeOutput = ($: EngineInterface, mark: string, { id, output, lineCount }: BackgroundRunning) =>
+  withRunning($, mark, id, r => (r.runner === 'background' ? { ...r, output, lineCount } : r))
+
+const startBackground = async ($: EngineInterface, style: Style, mark: string, base: BackgroundRunning, shell: string) => {
+  let run = base
+  let partial = NO_PARTIAL
+  let queued = false
+  let finished = false
+  const flush = () => {
+    queued = false
+    if (!finished) void storeOutput($, mark, run)
+  }
+  let ending: BackgroundEnding
+  let pulled = false
+  try {
+    const stream = $.process.spawn({ argv: backgroundArgv(shell, base.command), cwd: await $.session.cwd() })
+    shellLive.streams.set(base.id, () => void stream.return({ code: null, signal: 'SIGTERM' }))
+    for await (const piece of stream) {
+      pulled = true
+      const next = withPiece(run, partial, piece)
+      run = next.run
+      partial = next.partial
+      if (!queued) {
+        queued = true
+        $.clock.after(150, flush)
+      }
+    }
+    ending = backgroundEnding(await stream.result, shellLive.stopping.has(base.id))
+  } catch (err) {
+    ending = shellLive.stopping.has(base.id) ? { ending: 'stopped' } : { ending: pulled ? 'lost' : 'unstarted', error: reasonOf(err) }
+  } finally {
+    shellLive.streams.delete(base.id)
+    shellLive.stopping.delete(base.id)
+  }
+  finished = true
+  await storeOutput($, mark, withRest(run, partial))
+  await endBackground($, mark, base.id, ending)
+  await settleRunPane($, style, base.id)
+}
+
+const RUN_PANE = 'prismantis-run'
+
+const closeRunPane = ($: EngineInterface) => $.ui.close({ id: RUN_PANE }).catch((err: unknown) => $.ui.toast(`Could not close the run pane: ${reasonOf(err)}`))
+
+const BAND_LINES = 10
+
+const RUN_CHROME = 4
+
+const launcherOf = async ($: EngineInterface): Promise<Launcher> => {
+  if (await $.fs.exists(MACOS_LAUNCHER)) return { kind: 'macos' }
+  const dirs = pathDirs(await $.env.get('PATH'))
+  for (const name of LAUNCHER_NAMES) {
+    for (const dir of dirs) {
+      const path = `${dir.replace(/\/+$/, '')}/${name}`
+      if (await $.fs.exists(path)) return { kind: name === 'xdg-terminal-exec' ? 'xdg' : 'debian', path }
+    }
+  }
+  throw new Error(`no default terminal found: looked for ${LAUNCHER_NAMES.join(' and ')} on PATH, and ${MACOS_LAUNCHER} for macOS`)
+}
+
+const leftPanePlan = async ($: EngineInterface) => {
+  const me = await $.env.get('WEZTERM_PANE')
+  if (me === undefined) throw new Error('▷ pane needs Claude Code running in WezTerm, and WEZTERM_PANE is not set')
+  if (!/^\d+$/.test(me)) throw new Error(`▷ pane needs WEZTERM_PANE to be a pane number, and it is ${me}`)
+  const listed = await $.process.run(LIST_ARGV, { timeoutMs: 5000 })
+  if (listed.exitCode !== 0) throw new Error(`wezterm cli list failed: ${listed.stderr.trim() || `exit ${listed.exitCode}`}`)
+  return panePlan(listed.stdout, Number(me))
+}
+
+const idlePane = async ($: EngineInterface, plan: PanePlan): Promise<boolean> => {
+  if (plan.kind === 'self' || plan.tty === null) return false
+  const ps = await $.process.run(psArgv(plan.tty), { timeoutMs: 5000 })
+  if (ps.exitCode !== 0) throw new Error(`ps could not tell whether pane ${plan.pane} is idle: ${ps.stderr.trim() || `exit ${ps.exitCode}`}`)
+  return isIdleShell(ps.stdout)
+}
+
+type TerminalOpening = { argv: string[] } & ({ pane: 'known'; id: number } | { pane: 'stdout' } | { pane: 'none' })
+
+const terminalOpening = async ($: EngineInterface, runner: TerminalRunner, command: (cwd: string, then: Afterwards) => string[], files: RunFiles): Promise<TerminalOpening> => {
+  const cwd = await $.session.cwd()
+  const run = (then: Afterwards) => command(cwd, then)
+  switch (runner.kind) {
+    case 'pane': {
+      const plan = await leftPanePlan($)
+      if (!(await idlePane($, plan))) return { argv: paneArgv(plan, cwd, run('stay')), pane: 'stdout' }
+      await $.fs.write(files.script, runScript(run('return')))
+      return { argv: sendTextArgv(plan.pane, reuseLine(files.script)), pane: 'known', id: plan.pane }
+    }
+    case 'tab':
+      return { argv: tabArgv(cwd, run('stay')), pane: 'stdout' }
+    case 'window':
+      return { argv: windowArgv(await launcherOf($), files.err, run('stay')), pane: 'none' }
+    case 'custom':
+      return { argv: customArgv(runner.template, cwd, files.err, run('stay')), pane: 'none' }
+  }
+}
+
+const backgroundRuns = (runs: Readonly<Record<string, readonly ShellRun[]>>): BackgroundShellRun[] => Object.values(runs).flat().filter((r): r is BackgroundShellRun => r.runner === 'background')
+
+const latestIn = (runs: Readonly<Record<string, readonly ShellRun[]>>, view: RunView): BackgroundShellRun | undefined =>
+  backgroundRuns(runs)
+    .filter(r => r.view === view)
+    .sort((a, b) => b.startedAt - a.startedAt)[0]
+
+const viewed = (run: ShellRun, id: string, view: RunView): ShellRun => {
+  if (run.runner !== 'background') return run
+  if (run.id === id) return { ...run, view }
+  return view !== 'card' && run.view === view ? { ...run, view: 'card' } : run
+}
+
+const viewRun = ($: EngineInterface, id: string, view: RunView) =>
+  update($, shellRuns, all => Object.fromEntries(Object.entries(all).map(([mark, list]) => [mark, list.map(r => viewed(r, id, view))])))
+
+const moveRun = async ($: EngineInterface, id: string, to: RunView): Promise<void> => {
+  const before = backgroundRuns(await read($, shellRuns)).find(r => r.id === id)
+  if (before === undefined) throw new Error(`no background run ${id} to move`)
+  await viewRun($, id, to)
+  const paned = backgroundRuns(await read($, shellRuns)).some(r => r.view === 'pane')
+  if (to === 'pane') await $.ui.open({ id: RUN_PANE, title: 'background run', rows: 14 }).catch((err: unknown) => $.ui.toast(`Could not open the run pane: ${reasonOf(err)}`))
+  else if (before.view === 'pane' && !paned) await closeRunPane($)
+}
+
+const noteFocus = async ($: EngineInterface, inPane: readonly string[]): Promise<void> => {
+  if (!inPane.length) return
+  const pane = (await $.ui.panes()).find(p => p.id === RUN_PANE)
+  if (pane?.isFocused) for (const id of inPane) shellLive.focused.add(id)
+}
+
+const settleRunPane = async ($: EngineInterface, style: Style, id: string): Promise<void> => {
+  const watched = shellLive.focused.delete(id)
+  const run = backgroundRuns(await read($, shellRuns)).find(r => r.id === id)
+  if (run?.view !== 'pane' || watched || style.handoffRun.paneClose !== 'close') return
+  await viewRun($, id, 'card')
+  const running = openRuns(await read($, shellRuns)).some(o => o.run.id !== id && o.run.runner === 'background' && o.run.view === 'pane')
+  if (!running) await closeRunPane($)
+}
+
+const unstarted = async ($: EngineInterface, end: (ending: LostEnding) => Promise<void>, verb: 'run' | 'open', error: string): Promise<void> => {
+  await end({ ending: 'unstarted', error })
+  $.ui.toast(`Could not ${verb} it: ${error}`)
+}
+
+const startShellRun = async ($: EngineInterface, style: Style, action: Extract<ShellAction, { kind: 'run' }>): Promise<void> => {
+  const id = crypto.randomUUID().slice(0, 8)
+  const { runner, command, mark } = action
+  const common = { id, command, startedAt: await $.clock.now(), state: 'running' as const }
+  const { shell, problem } = posixShell(await $.env.get('SHELL'))
+  if (runner.kind === 'background') {
+    const base: BackgroundRunning = { ...common, runner: 'background', view: 'card', output: [], lineCount: 0 }
+    await addRun($, mark, base)
+    if (shell === null) return unstarted($, ending => endBackground($, mark, id, ending), 'run', problem)
+    watchShell($)
+    void startBackground($, style, mark, base, shell).catch((err: unknown) => $.ui.toast(`Could not follow ${command.split('\n')[0]}: ${reasonOf(err)}`))
+    return
+  }
+  const terminal: TerminalRunner = runner.kind === 'custom' ? runner : { kind: runner.kind }
+  const end = (ending: LostEnding) => endTerminal($, mark, id, ending)
+  const files = runFiles(await runsDirFor($, await $.session.id()), id)
+  await $.fs.write(files.status, '')
+  await addRun($, mark, { ...common, runner: terminal.kind, files })
+  if (shell === null) return unstarted($, end, 'run', problem)
+  const run = (cwd: string, then: Afterwards) => terminalArgv(shell, command, files.status, id, cwd, then)
+  const failed = (error: string) => unstarted($, end, 'open', error)
+  const opening = await terminalOpening($, terminal, run, files).catch((err: unknown) => reasonOf(err))
+  if (typeof opening === 'string') return failed(opening)
+  const opened = await $.process.run(opening.argv, { timeoutMs: 15000 }).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: reasonOf(err) }))
+  if (opened.exitCode !== 0) return failed(opened.stderr.trim().split('\n').at(-1) || `${opening.argv[0]} ended with ${opened.exitCode}`)
+  const pane = opening.pane === 'known' ? opening.id : opening.pane === 'stdout' ? paneIdOf(opened.stdout) : undefined
+  if (pane !== undefined) await withRunning($, mark, id, r => (r.runner === 'background' ? r : { ...r, pane }))
+  watchShell($)
+}
+
+const stopShellRun = async ($: EngineInterface, id: string): Promise<void> => {
+  const stop = shellLive.streams.get(id)
+  if (stop !== undefined) {
+    shellLive.stopping.add(id)
+    stop()
+    return
+  }
+  const found = openRuns(await read($, shellRuns)).find(o => o.run.id === id)
+  if (found === undefined) return
+  const ending: LostEnding = { ending: 'lost', error: 'no longer running in this session' }
+  if (found.run.runner === 'background') await endBackground($, found.mark, id, ending)
+  else await endTerminal($, found.mark, id, ending)
+}
+
+const pressShell = async ($: EngineInterface, style: Style, action: ShellAction): Promise<void> => {
+  switch (action.kind) {
+    case 'run':
+      return startShellRun($, style, action)
+    case 'stop':
+      return stopShellRun($, action.id)
+    case 'move':
+      return moveRun($, action.id, action.to)
+    case 'goto': {
+      const went = await $.process.run(gotoArgv(action.pane), { timeoutMs: 5000 }).catch((err: unknown) => ({ exitCode: -1, stderr: reasonOf(err) }))
+      if (went.exitCode !== 0) $.ui.toast(`Could not go to pane ${action.pane}: ${went.stderr.trim() || 'wezterm failed'}`)
+      return
+    }
+  }
+}
+
+const settleOrphans = async ($: EngineInterface): Promise<void> => {
+  const open = openRuns(await read($, shellRuns))
+  for (const { mark, run } of open) if (run.runner === 'background' && !shellLive.streams.has(run.id)) await endBackground($, mark, run.id, { ending: 'lost', error: 'prismantis reloaded' })
+  if (open.some(o => o.run.runner !== 'background')) watchShell($)
 }
 
 const isStepRow = async ($: EngineInterface, style: Style, requestId: string, text: string, isSummary: boolean, continued: boolean): Promise<boolean> => {
@@ -570,8 +877,8 @@ const registerTool = async ($: EngineInterface, spec: Parameters<EngineInterface
   if (failure !== null) $.ui.toast(`prismantis: the ${spec.name} tool did not register: ${failure}`)
 }
 
-const detailsFold = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, open: string[] | undefined): DetailsFold => (id, key, noun) =>
-  folder($, el, open)(id, 0, key, { label: `show ${noun}`, close: `hide ${noun}` })
+const detailsFold = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, open: string[] | undefined): DetailsFold => (id, key, noun, look) =>
+  folder($, el, open, look !== undefined)(id, 0, key, { label: look?.label ?? `show ${noun}`, close: look?.close ?? `hide ${noun}`, ...(look ? { face: look.face } : {}) })
 
 const foldedRow = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, id: string, cut: { text: string; hidden: number }, whole: string, draw: (text: string) => Promise<RenderElement>): Promise<RenderElement> => {
   const toggle = folder($, el, await read($, unfolded))(id, cut.hidden, 'promptfold', MORE_LOOK)
@@ -579,7 +886,7 @@ const foldedRow = async ($: EngineInterface, el: ReturnType<EngineInterface['ui'
   return <el.Box flexDirection="column">{row}{toggle.element}</el.Box>
 }
 
-type ReplyNotes = { id: string; press: boolean; wholeReply: Block[]; runs: Readonly<Record<string, RunMark>> }
+type ReplyNotes = { id: string; press: boolean; wholeReply: Block[]; runs: Readonly<Record<string, RunMark>>; shell: ShellNotes }
 
 type Rest = { blocks: Block[]; columns: number; reply: string | undefined; open: string[]; notes: ReplyNotes }
 
@@ -599,6 +906,23 @@ const replyParts = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['re
 const foldsResult = (style: Style, tool: string, failed: boolean): boolean => style.toolResults === 'folded' && resultAside(style, tool) && !failed
 
 const foldsError = (style: Style, tool: string): boolean => (tool === 'Edit' || tool === 'Write') && style.editErrors === 'folded' && style.toolOutput !== 'quiet' && rowToggles(style)
+
+const PLACE_PURPLE = '#b48ead'
+
+const placeFace = ({ Text }: ReturnType<EngineInterface['ui']['resolve']>, style: Style, { text, mark }: MarkedFace): RenderElement => {
+  switch (mark) {
+    case 'purple':
+      return <Text key="face" color={PLACE_PURPLE} bold>{text}</Text>
+    case 'chip':
+      return <Text key="face" inverse>{text}</Text>
+    case 'bold':
+      return <Text key="face" bold underline>{text}</Text>
+    case 'dot':
+      return <Text key="face" bold>{`●${text.slice(1)}`}</Text>
+    case 'accent':
+      return <Text key="face" color={accentOf(style)} bold>{text}</Text>
+  }
+}
 
 const cardButtons = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style) => {
   const { Button } = el
@@ -628,12 +952,29 @@ const cardButtons = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['r
   const run: RunButton = (slash, target) => runButton($, el, style.runIcon, slash, target)
   const ask: AskButton = (command, key) => askButton($, el, style.explainIcon, command, key)
   const fill: FillButton = (text, label, key) => fillButton($, el, text, label, key)
-  return { copy, icon, run, ask, fill }
+  const shell: ShellButton = (action, glyph, label, key) => {
+    const press = () => pressShell($, style, action)
+    if (typeof glyph === 'string') return glyphButton(el, glyph, <el.Button key={key} variant="primary" label={label} onPress={press} />, key)
+    switch (glyph.kind) {
+      case 'marked':
+        return <el.Button key={key} plain label={label} onPress={press}>{placeFace(el, style, glyph)}</el.Button>
+      case 'move':
+        return <el.Button key={key} plain label={label} onPress={press}>{moveFace(el, glyph)}</el.Button>
+    }
+  }
+  return { copy, icon, run, ask, fill, shell }
 }
 
-const handoffCard = (buttons: ReturnType<typeof cardButtons>, fold: DetailsFold, runs: Readonly<Record<string, RunMark>>, scope: string, places: readonly string[]): HandoffCard => {
-  const { copy: labelledCopy, icon: iconCopy, run, ask, fill } = buttons
-  return { copy: iconCopy, copyAll: labelledCopy, run, ask, fill, fold, marks: runs, scope, places }
+type ShellNotes = { runs: Readonly<Record<string, readonly ShellRun[]>> }
+
+const replyShell = (notes: ReplyNotes | undefined): ShellNotes | null => (notes === undefined ? null : notes.shell)
+
+const readShell = async ($: EngineInterface): Promise<ShellNotes> => ({ runs: await read($, shellRuns) })
+
+const handoffCard = (buttons: ReturnType<typeof cardButtons>, fold: DetailsFold, runs: Readonly<Record<string, RunMark>>, scope: string, places: readonly string[], shell: ShellNotes | null): HandoffCard => {
+  const { copy: labelledCopy, icon: iconCopy, run, ask, fill, shell: button } = buttons
+  const tools: ShellTools | null = shell === null ? null : { ...shell, button }
+  return { copy: iconCopy, copyAll: labelledCopy, run, ask, fill, fold, marks: runs, scope, places, shell: tools }
 }
 
 const CARD_INDENT = 2
@@ -720,6 +1061,12 @@ const notesFoldsOf = async ($: EngineInterface): Promise<Folds> => {
 }
 
 const trialsOf = ($: EngineInterface): TrialFeature[] => TRIAL_SPECS.map(spec => ({ ...spec, draw: (view: TrialView) => drawTrialContent($, spec.name, view) }))
+
+const runBand = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, maxRows: number): Promise<RenderElement | null> => {
+  const run = latestIn(await read($, shellRuns), 'band')
+  if (run === undefined) return null
+  return drawLiveRun(el, style, run, await $.clock.now(), Math.max(1, Math.min(BAND_LINES, maxRows - RUN_CHROME)), 'band', moveButtons(style, cardButtons($, el, style).shell, run, 'band', 'band'))
+}
 
 const drawTrial = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, shown: TrialShown<TrialFeature>, columns: number): Promise<RenderElement> => {
   const kept = (await read($, trialPicks))[String(shown.run)]
@@ -963,7 +1310,7 @@ const endCards = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']
   if (!style.handoff) return null
   const cards = (await read($, flowState)).ends[text.trim()]
   if (cards === undefined) return null
-  const card = handoffCard(cardButtons($, el, style), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', [])
+  const card = handoffCard(cardButtons($, el, style), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', [], null)
   return drawPointer(el, style, calledCards(cards), card, id => () => scrollTo($, id, 'the card'), columns)
 }
 
@@ -972,7 +1319,7 @@ const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
   const { copy, icon } = buttons
   const drawn = drawDiagrams(el, style, blocks, columns - markerRoom(style))
   if (style.handoff) {
-    const card = handoffCard(buttons, detailsFold($, el, open), notes?.runs ?? {}, `${notes?.id ?? ''}:`, [])
+    const card = handoffCard(buttons, detailsFold($, el, open), notes?.runs ?? {}, `${notes?.id ?? ''}:`, [], replyShell(notes))
     for (const [i, block] of blocks.entries()) {
       if (block.kind === 'code' && isHandoffLang(block.lang) && !block.isOpen) drawn.set(i, drawnHandoff(el, style, block.lines, card, `b${i}`, columns - markerRoom(style)))
     }
@@ -1212,7 +1559,7 @@ const SAMPLE_FAILED_STEP = 2
 
 const stepsSample = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, cards: CardState, value: string, id: string, columns: number, failed: boolean): RenderElement[] => {
   const drawn: Style = { ...style, copyButtons: true }
-  const card = handoffCard(cardButtons($, el, drawn), detailsFold($, el, cards.open), cards.runs, `setup:${value}:`, [])
+  const card = handoffCard(cardButtons($, el, drawn), detailsFold($, el, cards.open), cards.runs, `setup:${value}:`, [], null)
   const statuses: Record<string, Verdict> = failed ? { [statusKey(card.scope, id, SAMPLE_FAILED_STEP)]: 'failed' } : {}
   return [stepsBox(el, drawn, STEPS_SAMPLE, { ...card, statuses, status: (_mark, key, face) => <el.Box key={key}>{face}</el.Box>, problem: (key, face) => <el.Box key={key}>{face}</el.Box> }, id, columns)]
 }
@@ -1227,7 +1574,7 @@ const handoffSample = ($: EngineInterface, el: ReturnType<EngineInterface['ui'][
     }
   }
   const drawnStyle: Style = { ...style, copyButtons: true, handoffCard: layout }
-  const card = handoffCard(cardButtons($, el, drawnStyle), detailsFold($, el, cards.open), cards.runs, `setup:${value}:`, [])
+  const card = handoffCard(cardButtons($, el, drawnStyle), detailsFold($, el, cards.open), cards.runs, `setup:${value}:`, [], null)
   return [<el.Box key={id}>{drawHandoff(el, drawnStyle, HANDOFF_SAMPLE, card, `setup-${value}`, columns)}</el.Box>]
 }
 
@@ -1498,7 +1845,7 @@ export const register: Register = (on, options) => {
       const handoff = toolHandoff(e.props.input, 'drawn')
       if (!handoff.ok) return next(e)
       const el = $.ui.resolve(e)
-      const card = handoffCard(cardButtons($, el, style), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', await read($, placeOrder))
+      const card = handoffCard(cardButtons($, el, style), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', await read($, placeOrder), await readShell($))
       return placedCard(el, fit(e.viewport), handoff, card, `h${e.props.tool_use_id}`, columnsOf(e.viewport))
     })
     on('turn.step', async function* ($, e, next) {
@@ -1528,7 +1875,7 @@ export const register: Register = (on, options) => {
       if (!found.ok) return next(e)
       const el = $.ui.resolve(e)
       const drawn = fit(e.viewport)
-      const card = await stepTools($, el, handoffCard(cardButtons($, el, drawn), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', await read($, placeOrder)))
+      const card = await stepTools($, el, handoffCard(cardButtons($, el, drawn), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', await read($, placeOrder), await readShell($)))
       return stepsBox(el, drawn, found.set, card, `s${e.props.tool_use_id}`, columnsOf(e.viewport))
     })
     hideResult(STEPS_TOOL)
@@ -1644,12 +1991,19 @@ export const register: Register = (on, options) => {
     return done
   })
 
+  on('session.end', async ($, e, next) => {
+    const ended = await next(e)
+    if (e.reason !== 'unload') await dropRunsDir($, e.sessionId)
+    return ended
+  })
+
   on('session.start', async ($, e, next) => {
     await seatPane($)
     terminal = await probe($, style, probes)
     void latexEngine($, latex)
     if (style.handoff) await registerTool($, handoffToolSpec(style), HANDOFF_TOOL, 'cards')
     if (style.steps) await registerTool($, STEPS_TOOL_SPEC, STEPS_TOOL, 'step cards')
+    await settleOrphans($)
     const started = await next(e)
     await readFlow($, style)
     await readPlaces($, style)
@@ -1673,7 +2027,22 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.plugin !== 'prismantis' || e.props.hasSurvey) return next(e)
-    return (await trialBand($, { el: $.ui.resolve(e), style, site: 'band', columns: e.props.bodyColumns, rows: e.props.maxRows })) ?? next(e)
+    const el = $.ui.resolve(e)
+    const run = await runBand($, el, style, e.props.maxRows)
+    const trial = await trialBand($, { el, style, site: 'band', columns: e.props.bodyColumns, rows: e.props.maxRows })
+    const drawn = [
+      ...(run === null ? [] : [<el.Box key="band.run" flexDirection="column">{run}</el.Box>]),
+      ...(trial === null ? [] : [<el.Box key="band.trial" flexDirection="column">{trial}</el.Box>]),
+    ]
+    if (!drawn.length) return next(e)
+    return <el.Box flexDirection="column">{drawn}</el.Box>
+  })
+
+  on('ui.render', { component: 'Pane', requestId: RUN_PANE }, async ($, e) => {
+    const el = $.ui.resolve(e)
+    const run = latestIn(await read($, shellRuns), 'pane')
+    if (run === undefined) return <el.Text dimColor>No background run here now.</el.Text>
+    return drawLiveRun(el, style, run, await $.clock.now(), Math.max(1, e.props.scroll.bodyRows - RUN_CHROME), 'pane', moveButtons(style, cardButtons($, el, style).shell, run, 'pane', 'pane'))
   })
 
   on('ui.render', { component: 'Pane', requestId: TRIAL_PANE }, async ($, e) => trialPane($, { el: $.ui.resolve(e), style, site: 'pane', columns: e.props.bodyColumns, rows: e.props.scroll.bodyRows }))
@@ -1864,7 +2233,7 @@ export const register: Register = (on, options) => {
     const pictures = await picturesOf($, style, probes, e.surface, blocks)
     const open = await read($, unfolded)
     const surfaceStyle = await withFoundPaths($, pathChecks, forSurface(fit(e.viewport), e.surface, reach), blocks)
-    return <Box flexDirection="column" rowGap={1} {...fullWidth(e.props.text)}>{drawMarkdown($, el, surfaceStyle, blocks, columnsOf(e.viewport), math, pictures, undefined, open, { id: e.requestId, press: reach.marks, wholeReply: blocks, runs: await read($, handoffRuns) })}</Box>
+    return <Box flexDirection="column" rowGap={1} {...fullWidth(e.props.text)}>{drawMarkdown($, el, surfaceStyle, blocks, columnsOf(e.viewport), math, pictures, undefined, open, { id: e.requestId, press: reach.marks, wholeReply: blocks, runs: await read($, handoffRuns), shell: await readShell($) })}</Box>
   })
 
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
@@ -1928,7 +2297,7 @@ export const register: Register = (on, options) => {
     const continued = await continuesCard($, style, e.props.text, e.requestId)
     const isStepped = await isStepRow($, style, e.requestId, e.props.text, isSummary, continued)
     const drawn: Style = { ...surfaceStyle, ...(narration ? { narration } : {}), ...(isStepped && isSummary ? { dimProse: true } : {}) }
-    const notes = { id: e.requestId, press: reach.marks, wholeReply: blocks, runs: await read($, handoffRuns) }
+    const notes = { id: e.requestId, press: reach.marks, wholeReply: blocks, runs: await read($, handoffRuns), shell: await readShell($) }
     const ending = await endCards($, el, drawn, e.props.text, columns)
     const tail = rest === null || rest.length === 0 ? null : await drawRest($, el, latex, probes, drawn, e.surface, { blocks: rest, columns, reply, open, notes })
     const message = (
