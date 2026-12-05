@@ -86,6 +86,21 @@ test('createdStyle card draws a created file as a folded card on its own backgro
   await ui.unmount()
 })
 
+test('createdStyle card shows a created file under 30 lines whole, and one of 30 its first 20 lines and a count of the rest', { options: { createdStyle: 'card' } }, async ($, on) => {
+  engine(on)
+  inApp(on)
+  const made = (n: number) => ({ ...write, props: { ...write.props, output: { ...write.props.output, content: `${Array.from({ length: n }, (_, i) => `row ${i + 1}`).join('\n')}\n` } } })
+  const near = await $.ui.mount(made(29))
+  expect(await near.find({ type: 'Text', text: /row 29\b/ })).toBeTruthy()
+  expect(await near.find({ type: 'Text', text: /^… \+\d+ lines$/ })).toBeUndefined()
+  await near.unmount()
+  const past = await $.ui.mount(made(30))
+  expect(await past.find({ type: 'Text', text: /row 20\b/ })).toBeTruthy()
+  expect(await past.find({ type: 'Text', text: /row 21\b/ })).toBeUndefined()
+  expect(await past.find({ type: 'Text', text: /^… \+10 lines$/ })).toBeTruthy()
+  await past.unmount()
+})
+
 const editRow = { plugin: 'prismantis', surface: 'terminal' as const, component: 'ToolUse' as const, props: { tool_use_id: 'd-1', tool: 'Edit', input: { file_path: '/home/demo/app/src/app.ts' }, output: patch, isRunning: false, isErrored: false, isInterrupted: false }, viewport: { columns: 100, rows: 40 } }
 
 test('editRow file highlights the file name and shows the change counts on the row', { options: { editRow: 'file' } }, async ($, on) => {

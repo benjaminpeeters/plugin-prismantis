@@ -1832,6 +1832,11 @@ export const renderShellResult = (el: ElementTable, style: Style, output: unknow
 const DIFF_LINES = 20
 const DIFF_MAX = 400
 const DIFF_EXTRA = 5000
+const MIN_FOLD_HIDDEN = 10
+
+const worthFolding = (hidden: number): boolean => hidden >= MIN_FOLD_HIDDEN
+
+const foldedHead = (total: number, head: number): number => (worthFolding(total - head) ? head : total)
 
 type DiffLine = { mark: '+' | '-' | ' ' | '\\'; num: number; text: string; hunk: number }
 
@@ -2306,8 +2311,9 @@ const diffBox = (el: ElementTable, style: Style, rows: DiffLine[], fold: Fold, i
   const added = rows.filter(r => r.mark === '+').length
   const removed = rows.filter(r => r.mark === '-').length
   const total = realLines(rows)
-  const toggle = total > DIFF_LINES ? fold?.(id, total - DIFF_LINES, `fold${key}`) : null
-  const shown = firstLines(rows, toggle?.folded === false ? DIFF_MAX : DIFF_LINES)
+  const kept = foldedHead(total, DIFF_LINES)
+  const toggle = kept < total ? fold?.(id, total - kept, `fold${key}`) : null
+  const shown = firstLines(rows, toggle?.folded === false ? DIFF_MAX : kept)
   const hidden = total - realLines(shown)
   const marks = markColors(t)
   const frame = cardFrame(style, t.diffBackground)
@@ -2527,10 +2533,13 @@ const wholeRows = (el: ElementTable, style: Style, file: WholeFile, shown: numbe
 
 type Toggle = ReturnType<Fold>
 
-const wholeToggle = (fold: Fold, file: WholeFile, head: RenderElement, id: string, key: string): Toggle => {
+const wholeToggle = (fold: Fold, file: WholeFile, head: RenderElement, id: string, key: string): { toggle: Toggle; preview: number } => {
   const n = file.lines.length
-  if (file.kind === 'created') return n > PREVIEW_LINES ? fold(id, n - PREVIEW_LINES, `fold${key}`) : null
-  return n > 0 ? fold(id, n, `fold${key}`, { label: `show ${lineCount(n)}`, face: () => head }) : null
+  if (file.kind === 'created') {
+    const preview = foldedHead(n, PREVIEW_LINES)
+    return { toggle: preview < n ? fold(id, n - preview, `fold${key}`) : null, preview }
+  }
+  return { toggle: n > 0 ? fold(id, n, `fold${key}`, { label: `show ${lineCount(n)}`, face: () => head }) : null, preview: 0 }
 }
 
 const wholeBody = (el: ElementTable, style: Style, file: WholeFile, head: RenderElement, rows: RenderElement | null, toggle: Toggle, band: string | undefined): (RenderElement | null)[] | RenderElement => {
@@ -2540,14 +2549,12 @@ const wholeBody = (el: ElementTable, style: Style, file: WholeFile, head: Render
   return [toggle?.faced ? toggle.element : head, rows && press ? press(rows, hover) : rows]
 }
 
-// createdStyle card: a created file draws as an edit's card does (frame, width, whole-card fold),
-// on createdBackground, else diffBackground, so the two read as one family yet stay apart.
 const createdCard = (el: ElementTable, style: Style, file: WholeFile, fold: Fold, id: string, key: string, budget: Budget, columns: number | undefined, marked: boolean): RenderElement | null => {
   const n = file.lines.length
   const card = cardFold(style, fold, id, key)
   const byRow = card !== null && style.diffToggle === 'row'
   if (byRow && !card.open) return null
-  const shown = !card || card.open ? Math.min(n, DIFF_LINES) : 0
+  const shown = !card || card.open ? foldedHead(n, DIFF_LINES) : 0
   const rows = shown ? wholeRows(el, style, file, shown, { marked, press: true, band: undefined, columns, budget }) : null
   const head = wholeHead(el, style, file)
   const body = rows ? (byRow ? <el.Text key="all">{rows}</el.Text> : <el.Text key="all">{head}{'\n'}{rows}</el.Text>) : head
@@ -2564,8 +2571,8 @@ const wholeFileCard = (el: ElementTable, style: Style, file: WholeFile, fold: Fo
   const created = file.kind === 'created'
   if (created && style.createdStyle === 'card') return createdCard(el, style, file, fold, id, key, budget, columns, marked)
   const head = wholeHead(el, style, file)
-  const toggle = wholeToggle(fold, file, head, id, key)
-  const shown = Math.min(n, toggle?.folded === false ? DIFF_MAX : created ? PREVIEW_LINES : 0)
+  const { toggle, preview } = wholeToggle(fold, file, head, id, key)
+  const shown = Math.min(n, toggle?.folded === false ? DIFF_MAX : preview)
   const press = style.pressPreview === true && toggle?.around !== undefined
   const band = press && !marked ? previewBand(style.theme, style.background) : undefined
   const rows = wholeRows(el, style, file, shown, { marked, press, band, columns, budget })
@@ -3424,7 +3431,7 @@ export const foldPlainPrompt = (style: Style, typed: string, stamp: string, colu
   if (style.promptFold === null) return null
   const rows = plainPromptRows(typed, stamp)
   const folded = foldRows(rows, columns, style.promptFold)
-  if (folded === null) return null
+  if (folded === null || !worthFolding(folded.hidden)) return null
   const kept = rows.flatMap((row, i) => {
     const keep = folded.keep[i]!
     return keep === 0 ? [] : [cutRow(folded.wrapped[i]!, keep, row)]
@@ -3473,7 +3480,9 @@ export const foldReply = (style: Style, blocks: Block[], columns: number): Reply
   const at = starts.filter(start => start <= limit).length
   const from = ends.filter(end => end <= total - tail).length
   if (from <= at) return null
-  return { folded: { body: body.slice(0, at), rest: [...body.slice(from), ...card] }, opened: { body, rest: card }, hidden: ends[from - 1]! - starts[at]! + 1 }
+  const hidden = ends[from - 1]! - starts[at]! + 1
+  if (!worthFolding(hidden)) return null
+  return { folded: { body: body.slice(0, at), rest: [...body.slice(from), ...card] }, opened: { body, rest: card }, hidden }
 }
 
 const promptFolding = (style: Style, rows: string[], flows: (Flow | null)[], pasted: (line: string) => boolean, told: (line: string) => string, room: number, fold: DrawFold | undefined) => {
@@ -3481,7 +3490,7 @@ const promptFolding = (style: Style, rows: string[], flows: (Flow | null)[], pas
   const wrapped = rows.map(line => (pasted(line) ? [] : wrapText(told(line), room)))
   const heights = rows.map((line, i) => (pasted(line) ? PASTE_ROWS : flows[i]?.lines.length ?? wrapped[i]!.length))
   const budget = foldBudget(heights, style.promptFold, i => pasted(rows[i]!))
-  if (budget === null) return null
+  if (budget === null || !worthFolding(budget.hidden)) return null
   const toggle = fold(budget.hidden)
   const keep = toggle.folded ? budget.keep : heights
   return { keep, texts: rows.map((line, i) => cutRow(wrapped[i]!, keep[i]!, told(line))), element: toggle.element }

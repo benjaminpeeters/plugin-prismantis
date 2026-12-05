@@ -26,18 +26,18 @@ for (const surface of ['terminal', 'desktop'] as const) {
   const line = (word: string, n: number) => ({ type: 'Text', text: new RegExp(`^${word} ${n}$`) }) as const
 
   test(`a prompt past promptFold lines shows its first lines and a button that opens the rest on ${surface}`, async $ => {
-    const ui = await $.ui.mount(prompt(numbered(25, 'line').join('\n')))
+    const ui = await $.ui.mount(prompt(numbered(30, 'line').join('\n')))
     expect(await ui.find(line('line', 20))).toBeTruthy()
     expect(await ui.find(line('line', 21))).toBeUndefined()
-    expect(await labelled(ui, '+5 more lines')).toBeTruthy()
+    expect(await labelled(ui, '+10 more lines')).toBeTruthy()
     await ui.press({ key: 'promptfold' })
-    expect(await ui.find(line('line', 25))).toBeTruthy()
+    expect(await ui.find(line('line', 30))).toBeTruthy()
     expect(await labelled(ui, 'show less')).toBeTruthy()
     await ui.unmount()
   })
 
   test(`a prompt within promptFold lines, or drawn expanded (ctrl+o), shows whole with no button on ${surface}`, async $ => {
-    for (const shown of [prompt(numbered(20, 'line').join('\n')), prompt(numbered(25, 'line').join('\n'), true)]) {
+    for (const shown of [prompt(numbered(20, 'line').join('\n')), prompt(numbered(30, 'line').join('\n'), true)]) {
       const ui = await $.ui.mount(shown)
       expect(await ui.find(line('line', 20))).toBeTruthy()
       expect(await ui.findAll({ type: 'Button' })).toEqual([])
@@ -46,22 +46,22 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 
   test(`a prompt line wider than the window counts the rows it wraps to, and keeps the rows within the limit, on ${surface}`, { options: { promptFold: '5' } }, async $ => {
-    const ui = await $.ui.mount(prompt(`start ${'word '.repeat(200)}\nsecond line`))
+    const ui = await $.ui.mount(prompt(`start ${'word '.repeat(300)}\nsecond line`))
     const first = await ui.find({ type: 'Text', text: /^start word/ })
     expect(first?.text?.split('\n')).toHaveLength(5)
     expect(first?.text?.split('\n').every(row => row.length <= 92)).toBe(true)
     expect(await ui.find({ type: 'Text', text: /^second line$/ })).toBeUndefined()
-    expect(await labelled(ui, '+8 more lines')).toBeTruthy()
+    expect(await labelled(ui, '+13 more lines')).toBeTruthy()
     await ui.unmount()
   })
 
   test(`a paste drawn as a closed frame counts as the three lines the frame takes, however long the paste, on ${surface}`, { options: { promptFold: '5' } }, async $ => {
     const pasted = `<pasted_content id="a">\n${numbered(200, 'pasted').join('\n')}\n</pasted_content id="a">`
-    const ui = await $.ui.mount(prompt(['look at this:', pasted, 'line 1', 'line 2', 'line 3'].join('\n')))
+    const ui = await $.ui.mount(prompt(['look at this:', pasted, ...numbered(11, 'line')].join('\n')))
     expect(await labelled(ui, 'pasted text · 200 lines')).toBeTruthy()
     expect(await ui.find(line('line', 1))).toBeTruthy()
     expect(await ui.find(line('line', 2))).toBeUndefined()
-    expect(await labelled(ui, '+2 more lines')).toBeTruthy()
+    expect(await labelled(ui, '+10 more lines')).toBeTruthy()
     await ui.unmount()
   })
 
@@ -117,15 +117,15 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 
   test(`a block starting within replyFold shows whole, a long code block keeping its own fold, on ${surface}`, { options: { replyFold: '10', replyFoldTail: '0' } }, async $ => {
-    const ui = await $.ui.mount(reply(['Run it:', '', '```python', ...numbered(31, 'step'), '```', '', 'After.', '', 'Done.'].join('\n')))
+    const ui = await $.ui.mount(reply(['Run it:', '', '```python', ...numbered(31, 'step'), '```', '', 'After.', '', ...numbered(6, 'Done').join('\n\n').split('\n')].join('\n')))
     expect(await labelled(ui, '+11 more lines')).toBeTruthy()
-    expect(await labelled(ui, '+3 more lines')).toBeTruthy()
+    expect(await labelled(ui, '+13 more lines')).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /^After\.$/ })).toBeUndefined()
     await ui.unmount()
   })
 
   test(`an indented prompt line cut by the fold loses its indent, as the shared wrapper drops it, on ${surface}`, { options: { promptFold: '2' } }, async $ => {
-    const ui = await $.ui.mount(prompt(`    indented ${'word '.repeat(100)}`))
+    const ui = await $.ui.mount(prompt(`    indented ${'word '.repeat(300)}`))
     const cut = await ui.find({ type: 'Text', text: /^indented word/ })
     expect(cut?.text?.split('\n')).toHaveLength(2)
     await ui.unmount()
@@ -140,11 +140,52 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 
   test(`a hand-off card at the end of a folded reply stays drawn on ${surface}`, { options: { replyFold: '10', replyFoldTail: '0' } }, async $ => {
-    const ui = await $.ui.mount(reply([...numbered(10, 'Point').join('\n\n').split('\n'), '', '```handoff', 'CLAUDE: /reload-plugins', '  # loads the fix', '```'].join('\n')))
+    const ui = await $.ui.mount(reply([...numbered(11, 'Point').join('\n\n').split('\n'), '', '```handoff', 'CLAUDE: /reload-plugins', '  # loads the fix', '```'].join('\n')))
     expect(await ui.find(line('Point', 6))).toBeUndefined()
     const texts = (await ui.findAll({ type: 'Text' })).map(node => node.text ?? '')
     expect(texts.some(text => text.includes('/reload-plugins'))).toBe(true)
-    expect(await labelled(ui, '+9 more lines')).toBeTruthy()
+    expect(await labelled(ui, '+11 more lines')).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`a prompt 1, 5 or 9 lines past promptFold shows whole with no button on ${surface}`, async $ => {
+    for (const past of [1, 5, 9]) {
+      const ui = await $.ui.mount(prompt(numbered(20 + past, 'line').join('\n')))
+      expect(await ui.find(line('line', 20 + past))).toBeTruthy()
+      expect(await ui.findAll({ type: 'Button' })).toEqual([])
+      await ui.unmount()
+    }
+  })
+
+  test(`with promptStyle off, a prompt 9 lines past promptFold goes to Claude Code's row whole with no button, and one 10 lines past is cut, on ${surface}`, { options: { promptStyle: 'off', promptFold: '5' } }, async ($, on) => {
+    on('ui.render', ($, e) => {
+      const { Text } = $.ui.resolve(e)
+      return <Text>{e.component === 'UserMessage' ? `engine: ${String(e.props.text)}` : 'engine'}</Text>
+    })
+    const whole = numbered(14, 'line').join('\n')
+    const near = await $.ui.mount(prompt(whole))
+    expect((await near.find({ type: 'Text', text: /^engine: / }))?.text).toBe(`engine: ${whole}`)
+    expect(await labelled(near, 'show more')).toBeUndefined()
+    await near.unmount()
+    const ui = await $.ui.mount(prompt(numbered(15, 'line').join('\n')))
+    expect((await ui.find({ type: 'Text', text: /^engine: / }))?.text).toBe(`engine: ${numbered(5, 'line').join('\n')}`)
+    expect(await labelled(ui, 'show more')).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`a reply 1, 5 or 9 lines past replyFold shows whole with no button, and one 10 lines past folds them behind +10 more lines, on ${surface}`, { options: { replyFold: '10', replyFoldTail: '0' } }, async $ => {
+    const lead = ['```text', ...numbered(8, 'lead'), '```'].join('\n')
+    const tail = (count: number) => numbered(count, 'Tail').map(item => `- ${item}`).join('\n')
+    const drawsTail = (nodes: { text?: string }[]) => nodes.some(node => /Tail \d/.test(node.text ?? ''))
+    for (const past of [1, 5, 9]) {
+      const ui = await $.ui.mount(reply(`${lead}\n\n${tail(past)}`))
+      expect(drawsTail(await ui.findAll({ type: 'Text' }))).toBe(true)
+      expect((await ui.findAll({ type: 'Button' })).filter(button => /more lines/.test(String(button.props.label)))).toEqual([])
+      await ui.unmount()
+    }
+    const ui = await $.ui.mount(reply(`${lead}\n\n${tail(10)}`))
+    expect(drawsTail(await ui.findAll({ type: 'Text' }))).toBe(false)
+    expect(await labelled(ui, '+10 more lines')).toBeTruthy()
     await ui.unmount()
   })
 
