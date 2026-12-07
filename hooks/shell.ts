@@ -93,10 +93,13 @@ export const terminalArgv = (shell: string, command: string, statusFile: string,
 
 const PERL_SETSID = 'POSIX::setsid() // die "setsid: $!\\n"; exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!\\n"'
 
+export const DETACHERS = ['setsid', 'perl'] as const
+
+export const NO_DETACHER = '▷ bg needs setsid or perl on PATH to start it without a terminal'
+
 export const NO_TERMINAL_WRAPPER = [
   'command -v setsid >/dev/null 2>&1 && exec setsid -w "$@"',
   `command -v perl >/dev/null 2>&1 && exec perl -MPOSIX -e '${PERL_SETSID}' -- "$@"`,
-  'echo "prismantis: ▷ bg needs setsid or perl to run the command away from your terminal" >&2',
   'exit 127',
 ].join('\n')
 

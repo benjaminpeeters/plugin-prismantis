@@ -7,7 +7,7 @@ import { STEPS_TOOL } from '../hooks/steps'
 import { PRESETS, PRESET_BACKGROUNDS, PRESET_NAMES } from '../hooks/presets'
 import { contrast, previewBand, runFill, statusBand } from '../hooks/render'
 import { clockOf, windowBox } from '../hooks/runs'
-import { BACKGROUND_WRAPPER, DETACH_WRAPPER, NO_TERMINAL_WRAPPER, TERMINAL_WRAPPER, cleanLine, shellLine } from '../hooks/shell'
+import { BACKGROUND_WRAPPER, DETACH_WRAPPER, NO_DETACHER, NO_TERMINAL_WRAPPER, TERMINAL_WRAPPER, cleanLine, shellLine } from '../hooks/shell'
 import type { RunFill } from '../hooks/theme'
 import { RUN_FILLS, resolveStyle } from '../hooks/theme'
 import { DECIDED } from '../hooks/trials'
@@ -42,8 +42,13 @@ const DIR = '/tmp/t/prismantis-runs/sess-1'
 
 const statusOf = (id: string) => `${DIR}/${id}.status`
 
-const world = (on: On, env: Record<string, string> = {}) => {
-  mock.env(on, { SHELL: '/usr/bin/zsh', TMPDIR: '/tmp/t/', ...env })
+const BIN = '/t/bin'
+
+const disks = new WeakMap<On, (path: string) => boolean>()
+
+const world = (on: On, env: Record<string, string> = {}, tools: readonly string[] = [`${BIN}/setsid`]) => {
+  mock.env(on, { SHELL: '/usr/bin/zsh', TMPDIR: '/tmp/t/', PATH: BIN, ...env })
+  on('fs.exists', (_, e) => ({ value: tools.includes(e.path) || (disks.get(on)?.(e.path) ?? false) }))
   on('session.id', () => ({ value: 'sess-1' }))
   on('session.cwd', () => ({ value: '/work' }))
   return mock.clock(on, { now: 1_000_000 })
@@ -53,7 +58,7 @@ const statusFiles = (on: On, present: readonly string[] = []) => {
   const files: Record<string, string> = {}
   const dirs = new Set<string>()
   const inside = (dir: string) => Object.keys(files).filter(f => f.startsWith(`${dir}/`) && !f.slice(dir.length + 1).includes('/'))
-  on('fs.exists', (_, e) => ({ value: e.path in files || dirs.has(e.path) || present.includes(e.path) }))
+  disks.set(on, path => path in files || dirs.has(path) || present.includes(path))
   on('fs.read', (_, e) => (e.path in files ? { value: files[e.path]! } : { deny: `no such file ${e.path}` }))
   on('fs.write', (_, e) => {
     files[e.path] = e.text
@@ -528,6 +533,7 @@ test('▷ bg starts the command in a session of its own with no terminal, throug
   expect(NO_TERMINAL_WRAPPER.split('\n')[0]).toBe('command -v setsid >/dev/null 2>&1 && exec setsid -w "$@"')
   expect(NO_TERMINAL_WRAPPER).toContain("exec perl -MPOSIX -e 'POSIX::setsid() // die")
   expect(NO_TERMINAL_WRAPPER.split('\n').slice(-1)).toEqual(['exit 127'])
+  expect(NO_TERMINAL_WRAPPER).not.toMatch(/echo|needs|terminal/)
   expect(BACKGROUND_WRAPPER.split('\n').slice(2)).toEqual(["trap 'trap - TERM; kill -TERM 0' TERM", 'eval "$__prismantis_command" &', 'wait "$!"'])
   expect(await ui.find({ type: 'Text', text: /a terminal is required to read the password/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^✗ exit 1/ })).toBeTruthy()
@@ -544,7 +550,8 @@ test('a run time rounds before it splits: no 60.0 s and no 1 min 60 s', () => {
 })
 
 test('▷ bg that cannot start, as when the session folder cannot be read, ends the run as not started with the reason', { options: { handoffRunBackground: true } }, async ($, on) => {
-  mock.env(on, { SHELL: '/usr/bin/zsh', TMPDIR: '/tmp/t/' })
+  mock.env(on, { SHELL: '/usr/bin/zsh', TMPDIR: '/tmp/t/', PATH: BIN })
+  on('fs.exists', (_, e) => ({ value: e.path === `${BIN}/setsid` }))
   on('session.id', () => ({ value: 'sess-1' }))
   on('session.cwd', () => ({ deny: 'the session folder is gone' }))
   const clock = mock.clock(on, { now: 1_000_000 })
@@ -558,6 +565,73 @@ test('▷ bg that cannot start, as when the session folder cannot be read, ends 
   await clock.advance(500)
   expect(spawned).toEqual([])
   expect(await ui.find({ type: 'Text', text: /^✗ did not start: .*the session folder is gone/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+const REPEATS = (tool: string) => `prismantis: $.process.spawn: this repeats a ${tool} call that is not allowed; serve an allowed call at tool.run`
+
+for (const [tool, line] of [['AskUserQuestion', "✗ Held: Claude's open question shares text with this command; answer it, then press again"], ['WebFetch', "✗ Held: Claude's open WebFetch call shares text with this command; decide its prompt, then press again"]] as const) {
+  test(`a ▷ bg run Claude Code holds because an open ${tool} call shares its text says so on the card, not the raw refusal`, { options: { handoffRunBackground: true } }, async ($, on) => {
+    const clock = world(on)
+    on('process.spawn', async function* () {
+      return { deny: REPEATS(tool) }
+    })
+    const ui = await $.ui.mount(row([GUM]) as never)
+    await ui.press({ key: 'hh-1.run0.background' })
+    await clock.advance(500)
+    expect(await ui.find({ type: 'Text', text: new RegExp(`^${line.replace(/[.?*+()]/g, '\\$&')}$`) })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /did not start|serve an allowed call/ })).toBeUndefined()
+    await ui.unmount()
+  })
+}
+
+test('a ▷ window run Claude Code holds shows the held line and toast; an unrelated failure keeps its raw error', { options: ALL }, async ($, on) => {
+  const clock = world(on, { PATH: '/b' })
+  const toasts = recordToasts(on)
+  let refusal = 'prismantis: $.process.run: this repeats an AskUserQuestion call that is not allowed; serve an allowed call at tool.run'
+  on('process.run', () => ({ deny: refusal }))
+  statusFiles(on, ['/b/x-terminal-emulator'])
+  const ui = await $.ui.mount(row([GUM]) as never)
+  await ui.press({ key: 'hh-1.run0.window' })
+  await clock.settle()
+  expect(await ui.find({ type: 'Text', text: /^✗ Held: Claude's open question shares text with this command; answer it, then press again$/ })).toBeTruthy()
+  expect(toasts.at(-1)).toBe("Held: Claude's open question shares text with this command; answer it, then press again")
+  refusal = 'x-terminal-emulator: cannot open display'
+  await ui.press({ key: 'hh-1.run0.window' })
+  await clock.settle()
+  expect(await ui.find({ type: 'Text', text: /^✗ did not start: .*cannot open display$/ })).toBeTruthy()
+  expect(toasts.at(-1)).toMatch(/^Could not open it: .*cannot open display$/)
+  await ui.unmount()
+})
+
+for (const [tools, starts] of [[[], false], [['/t/bin/perl'], true], [['/t/bin/setsid'], true]] as const) {
+  test(`▷ bg with ${tools.length ? tools[0] : 'neither setsid nor perl'} on PATH ${starts ? 'starts' : 'does not start, spawns nothing and says what is missing'}`, { options: { handoffRunBackground: true } }, async ($, on) => {
+    const clock = world(on, {}, tools)
+    const toasts = recordToasts(on)
+    const spawned: (readonly string[])[] = []
+    on('process.spawn', async function* (_, e) {
+      spawned.push(e.argv)
+      return { value: { code: 0, signal: null } }
+    })
+    const ui = await $.ui.mount(row([GUM]) as never)
+    await ui.press({ key: 'hh-1.run0.background' })
+    await clock.advance(500)
+    expect(spawned).toHaveLength(starts ? 1 : 0)
+    expect(Boolean(await ui.find({ type: 'Text', text: new RegExp(`^✗ did not start: ${NO_DETACHER}$`) }))).toBe(!starts)
+    if (!starts) expect(toasts.at(-1)).toBe(`Could not run it: ${NO_DETACHER}`)
+    await ui.unmount()
+  })
+}
+
+test('a ▷ bg command that exits 199 shows exit 199 and nothing else, like any exit code', { options: { handoffRunBackground: true } }, async ($, on) => {
+  const clock = world(on)
+  on('process.spawn', async function* () {
+    return { value: { code: 199, signal: null } }
+  })
+  const ui = await $.ui.mount(row([GUM]) as never)
+  await ui.press({ key: 'hh-1.run0.background' })
+  await clock.advance(500)
+  expect(await ui.find({ type: 'Text', text: /^✗ exit 199$/ })).toBeTruthy()
   await ui.unmount()
 })
 

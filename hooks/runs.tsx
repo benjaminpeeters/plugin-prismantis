@@ -34,6 +34,15 @@ export const clockOf = (ms: number): string => {
 
 export const isSuccess = (run: ShellRun): boolean => run.state === 'done' && run.ending === 'exit' && run.code === 0
 
+const HELD = /this repeats an? (\S+) (?:call|script) that is not allowed/
+
+export const heldTool = (error: string): string | null => HELD.exec(error)?.[1] ?? null
+
+export const heldText = (tool: string): string =>
+  tool === 'AskUserQuestion'
+    ? "Held: Claude's open question shares text with this command; answer it, then press again"
+    : `Held: Claude's open ${tool} call shares text with this command; decide its prompt, then press again`
+
 export const endingText = (run: EndedRun): string => {
   switch (run.ending) {
     case 'exit':
@@ -44,8 +53,10 @@ export const endingText = (run: EndedRun): string => {
       return 'stopped'
     case 'lost':
       return `lost: ${run.error}`
-    case 'unstarted':
-      return `did not start: ${run.error}`
+    case 'unstarted': {
+      const tool = heldTool(run.error)
+      return tool === null ? `did not start: ${run.error}` : heldText(tool)
+    }
   }
 }
 

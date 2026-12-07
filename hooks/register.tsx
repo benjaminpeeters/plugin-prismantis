@@ -18,9 +18,9 @@ import { accentOf, cardGlyph } from './cards'
 import type { Handoff, HandoffCard } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
 import type { BackgroundShellRun, MarkedFace, ShellAction, ShellButton, ShellTools } from './runs'
-import { drawLiveRun, moveButtons, moveFace } from './runs'
+import { drawLiveRun, heldText, heldTool, moveButtons, moveFace } from './runs'
 import type { Afterwards, Launcher, PanePlan, TerminalRunner } from './shell'
-import { LAUNCHER_NAMES, NO_PARTIAL, LIST_ARGV, MACOS_LAUNCHER, backgroundArgv, customArgv, gotoArgv, isIdleShell, paneArgv, paneIdOf, panePlan, pathDirs, psArgv, reuseLine, posixShell, runFiles, runScript, runsDir, sendTextArgv, statusEnds, tabArgv, terminalArgv, windowArgv, withPiece, withRest } from './shell'
+import { DETACHERS, LAUNCHER_NAMES, NO_DETACHER, NO_PARTIAL, LIST_ARGV, MACOS_LAUNCHER, backgroundArgv, customArgv, gotoArgv, isIdleShell, paneArgv, paneIdOf, panePlan, pathDirs, psArgv, reuseLine, posixShell, runFiles, runScript, runsDir, sendTextArgv, statusEnds, tabArgv, terminalArgv, windowArgv, withPiece, withRest } from './shell'
 import type { Opening, PlaceKind, Places } from './places'
 import type { BandSite, BackgroundEnding, ContinuingStep, FoldState, LostEnding, OpenFound, OpenItem, OpenMarks, RunFiles, RunMark, RunView, RunningRun, ShellRun, TerminalEnding, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
 import type { StepProblem, StepSet, StepTools } from './steps'
@@ -450,9 +450,17 @@ const settleRunPane = async ($: EngineInterface, style: Style, id: string): Prom
   if (!running) await closeRunPane($)
 }
 
+const canDetach = async ($: EngineInterface): Promise<boolean> => {
+  for (const dir of pathDirs(await $.env.get('PATH'))) {
+    for (const name of DETACHERS) if (await $.fs.exists(`${dir.replace(/\/+$/, '')}/${name}`)) return true
+  }
+  return false
+}
+
 const unstarted = async ($: EngineInterface, end: (ending: LostEnding) => Promise<void>, verb: 'run' | 'open', error: string): Promise<void> => {
   await end({ ending: 'unstarted', error })
-  $.ui.toast(`Could not ${verb} it: ${error}`)
+  const tool = heldTool(error)
+  $.ui.toast(tool === null ? `Could not ${verb} it: ${error}` : heldText(tool))
 }
 
 const startShellRun = async ($: EngineInterface, style: Style, action: Extract<ShellAction, { kind: 'run' }>): Promise<void> => {
@@ -462,8 +470,10 @@ const startShellRun = async ($: EngineInterface, style: Style, action: Extract<S
   const { shell, problem } = posixShell(await $.env.get('SHELL'))
   if (runner.kind === 'background') {
     const base: BackgroundRunning = { ...common, runner: 'background', view: 'card', output: [], lineCount: 0 }
+    const end = (ending: LostEnding) => endBackground($, mark, id, ending)
     await addRun($, mark, base)
-    if (shell === null) return unstarted($, ending => endBackground($, mark, id, ending), 'run', problem)
+    if (shell === null) return unstarted($, end, 'run', problem)
+    if (!(await canDetach($))) return unstarted($, end, 'run', NO_DETACHER)
     watchShell($)
     void startBackground($, style, mark, base, shell).catch((err: unknown) => $.ui.toast(`Could not follow ${command.split('\n')[0]}: ${reasonOf(err)}`))
     return
