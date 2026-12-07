@@ -326,6 +326,11 @@ export const DECIDED: readonly Decision[] = checkedDecisions([
   { feature: 'answers', variable: 'foldRow', pick: 'chip', decided: '2026-12-04' },
   { feature: 'openband', variable: 'chipPlace', pick: 'bottom', decided: '2026-12-05' },
   { feature: 'openband', variable: 'timeShow', pick: 'right', decided: '2026-12-05' },
+  { feature: 'closeall', variable: 'closePlace', pick: 'corner', decided: '2026-12-07' },
+  { feature: 'closeall', variable: 'closeLabel', pick: 'chip words', decided: '2026-12-07' },
+  { feature: 'answermark', variable: 'answerGutter', pick: 'replace', decided: '2026-12-07' },
+  { feature: 'answermark', variable: 'answerPrompt', pick: 'summary', decided: '2026-12-07' },
+  { feature: 'answermark', variable: 'answerAbove', pick: 'rule', decided: '2026-12-07' },
 ])
 
 const refuseDecided = (feature: TrialSpec): void => {

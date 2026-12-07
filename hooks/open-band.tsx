@@ -1,7 +1,7 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 
 import { PROMPT } from './cards'
-import type { AnswerItem, CommandItem, OpenItem, TestItem, UnansweredItem } from '../types'
+import type { AnswerItem, CommandItem, OpenItem, Removal, TestItem, UnansweredItem } from '../types'
 import { fitText, tap, width } from './render'
 import type { OpenItemsTime, Style } from './theme'
 import { inksOf } from './trial-band'
@@ -12,7 +12,7 @@ export const KIND_COLORS: Record<Kind, string> = { answer: '#4FC1FF', unanswered
 
 export const ARROW_CYAN = '#29B8DB'
 
-export type OpenView = { closed: readonly string[]; undo: readonly { ids: readonly string[]; label: string }[]; more: boolean }
+export type OpenView = { closed: readonly string[]; undo: readonly Removal[]; more: boolean }
 
 type Segment = { text: string; bold?: boolean; dim?: boolean; color?: string }
 
@@ -27,6 +27,7 @@ export type BandLine = ItemRow | FoldLine
 export type ItemActs = {
   jump: (row: ItemRow) => void
   dismiss: (row: ItemRow) => void
+  closeAll: (rows: readonly ItemRow[]) => void
   more: () => void
   bringBack: () => void
 }
@@ -129,13 +130,11 @@ export const foldRow = (hidden: readonly ItemRow[]): FoldLine => ({ noun: 'fold'
 
 const JUMP_TARGET: Record<Noun, string> = { answer: 'answer', card: "command's card", question: 'question', set: "test's first card" }
 
-const glyphTap = (v: ItemsView, key: string, glyph: string, label: string, press: () => void, color?: string): RenderElement => (
-  <v.el.Button key={key} plain label={label} onPress={() => press()}>
-    {color === undefined ? <v.el.Text dimColor>{tap(glyph)}</v.el.Text> : <v.el.Text bold color={color}>{tap(glyph)}</v.el.Text>}
+const dismissButton = (v: ItemsView, row: ItemRow): RenderElement => (
+  <v.el.Button key={`open.dismiss.${row.key}`} plain label={row.ids.length > 1 ? `remove these ${row.ids.length} items from the band` : 'remove this item from the band'} onPress={() => v.act.dismiss(row)}>
+    <v.el.Text dimColor>{tap('×')}</v.el.Text>
   </v.el.Button>
 )
-
-const dismissButton = (v: ItemsView, row: ItemRow): RenderElement => glyphTap(v, `open.dismiss.${row.key}`, '×', row.ids.length > 1 ? `remove these ${row.ids.length} items from the band` : 'remove this item from the band', () => v.act.dismiss(row))
 
 export const NO_TIME = 'no time'
 
@@ -214,17 +213,19 @@ const segmentsOf = (v: ItemsView, line: BandLine, timeCell: number, room: number
 
 const BACK_GLYPH = '↺'
 
-const CORNER_CELLS = width(tap(BACK_GLYPH)) + 1
+type Part = { key: string; el: RenderElement; cells: number }
 
-const lineRoom = (v: ItemsView, corner: boolean): number => v.columns - ROW_INDENT - DISMISS_CELLS - 1 - (corner ? CORNER_CELLS : 0)
+const partsCells = (parts: readonly Part[]): number => parts.reduce((sum, part) => sum + part.cells + 1, 0)
+
+const lineRoom = (v: ItemsView, reserve: number): number => v.columns - ROW_INDENT - DISMISS_CELLS - 1 - reserve
 
 export const hoverOf = (tint: string | undefined): { color: string | undefined; backgroundColor: string; dimColor: false; bold: false } => ({ color: tint, backgroundColor: 'text', dimColor: false, bold: false })
 
 export type RowFace = { rowHover: { backgroundColor: string | undefined }; segments: (Segment & { hover: ReturnType<typeof hoverOf> })[] }
 
-export const rowFace = (v: ItemsView, line: BandLine, timeCell: number, tint: string | undefined, corner = false): RowFace => ({
+export const rowFace = (v: ItemsView, line: BandLine, timeCell: number, tint: string | undefined, reserve = 0): RowFace => ({
   rowHover: { backgroundColor: tint },
-  segments: segmentsOf(v, line, timeCell, lineRoom(v, corner)).map(seg => ({ ...seg, hover: hoverOf(tint) })),
+  segments: segmentsOf(v, line, timeCell, lineRoom(v, reserve)).map(seg => ({ ...seg, hover: hoverOf(tint) })),
 })
 
 const lineButton = (v: ItemsView, line: BandLine, face: RowFace): RenderElement => {
@@ -242,16 +243,18 @@ const lineButton = (v: ItemsView, line: BandLine, face: RowFace): RenderElement 
   )
 }
 
-const lineOf = (v: ItemsView, line: BandLine, timeCell: number, corner: RenderElement | null): RenderElement => {
+const lineOf = (v: ItemsView, line: BandLine, timeCell: number, reserve: number, trail: readonly Part[]): RenderElement => {
   const { Box } = v.el
   const tint = inksOf(v.style).current
-  const face = rowFace(v, line, timeCell, tint, corner !== null)
+  const face = rowFace(v, line, timeCell, tint, reserve)
+  const room = reserve - partsCells(trail)
   const focused = v.focus === jumpKey(line)
   return (
     <Box key={line.key} flexDirection="row" columnGap={1} hover={face.rowHover} {...(focused ? { backgroundColor: tint } : {})}>
       {fixed(v, 'dismiss', line.noun === 'fold' ? <Box width={DISMISS_CELLS} /> : dismissButton(v, line))}
       {lineButton(v, line, face)}
-      {corner === null ? null : fixed(v, 'back', corner)}
+      {trail.map(part => fixed(v, part.key, part.el))}
+      {room > 0 ? fixed(v, 'reserve', <Box width={room - 1} />) : null}
     </Box>
   )
 }
@@ -259,34 +262,65 @@ const lineOf = (v: ItemsView, line: BandLine, timeCell: number, corner: RenderEl
 const beyondLine = (v: ItemsView, fold: FoldedRows): RenderElement | null =>
   fold.beyond ? <v.el.Text key="beyond" dimColor wrap="wrap">{`${fold.beyond} more not drawn: the band draws at most ${MAX_ROWS} rows; dismiss with × or ask Claude to retire what no longer applies`}</v.el.Text> : null
 
+const removed = (last: Removal): string => {
+  switch (last.kind) {
+    case 'all':
+      return `the ${last.ids.length} items you closed with close all`
+    case 'one':
+      return last.ids.length > 1 ? `the ${last.ids.length} items removed together: ${last.label}` : `the last item you removed: ${last.label}`
+  }
+}
+
 export const backLabel = (open: OpenView): string | undefined => {
   const last = open.undo.at(-1)
   if (!last) return undefined
-  return `bring back the last item you removed: ${last.label}${open.undo.length > 1 ? ` · ${open.undo.length - 1} more removed before it` : ''}`
+  return `bring back ${removed(last)}${open.undo.length > 1 ? ` · ${open.undo.length - 1} more removed before it` : ''}`
 }
 
-const backCorner = (v: ItemsView): RenderElement | null => {
+type PartSpec = { key: string; button: string; text: string; label: string; press: () => void; ink: { bold: true; color?: string } }
+
+const partOf = (v: ItemsView, spec: PartSpec): Part => ({
+  key: spec.key,
+  cells: width(spec.text),
+  el: (
+    <v.el.Button key={spec.button} plain label={spec.label} onPress={() => spec.press()}>
+      <v.el.Text {...spec.ink}>{spec.text}</v.el.Text>
+    </v.el.Button>
+  ),
+})
+
+const backPart = (v: ItemsView): Part | null => {
   const label = backLabel(v.open)
-  return label === undefined ? null : glyphTap(v, 'open.back', BACK_GLYPH, label, () => v.act.bringBack(), inksOf(v.style).accent)
+  return label === undefined ? null : partOf(v, { key: 'back', button: 'open.back', text: tap(BACK_GLYPH), label, press: () => v.act.bringBack(), ink: { bold: true, color: inksOf(v.style).accent } })
 }
+
+export const CLOSE_ALL_TEXT = '[ close all ]'
+
+export const closeAllTitle = (count: number): string => `close all ${count} items of the band at once (one ↺ brings them all back)`
+
+const closeAllPart = (v: ItemsView, rows: readonly ItemRow[]): Part | null =>
+  rows.length < 2 ? null : partOf(v, { key: 'closeall', button: 'open.closeall', text: CLOSE_ALL_TEXT, label: closeAllTitle(rows.length), press: () => v.act.closeAll(rows), ink: { bold: true } })
 
 export const foldLimit = (bandRows: number, formRows: FormRows): number => (formRows === 'unknown' ? FOLDED_ROWS : Math.max(1, Math.min(FOLDED_ROWS, bandRows - 1 - formRows)))
 
 export const bandLines = (fold: FoldedRows): BandLine[] => (fold.hidden.length ? [...fold.drawn, foldRow(fold.hidden)] : fold.drawn)
 
 const itemsSection = (v: ItemsView): RenderElement | null => {
-  const corner = backCorner(v)
-  const fold = foldRows(rowsOf(v), v.open.more, foldLimit(v.rows, v.formRows))
+  const rows = rowsOf(v)
+  const back = backPart(v)
+  const corner = [closeAllPart(v, rows), back].filter((part): part is Part => part !== null)
+  const fold = foldRows(rows, v.open.more, foldLimit(v.rows, v.formRows))
   const lines = bandLines(fold)
-  if (!lines.length && !corner) return null
+  if (!lines.length && !back) return null
   const timeCell = Math.max(0, ...fold.drawn.map(row => width(timeLabel(v, row.time))))
-  const last = lines.at(-1)
+  const last = lines.length - 1
+  const reserve = partsCells(corner)
   return (
     <v.el.Box key="open" flexDirection="column" backgroundColor={inksOf(v.style).ground}>
       <v.el.Box key="rows" flexDirection="column" paddingLeft={ROW_INDENT}>
-        {lines.map(line => lineOf(v, line, timeCell, line === last ? corner : null))}
+        {lines.map((line, i) => lineOf(v, line, timeCell, reserve, i === last ? corner : []))}
         {beyondLine(v, fold)}
-        {last === undefined && corner !== null ? <v.el.Box key="back" flexDirection="row" justifyContent="flex-end">{corner}</v.el.Box> : null}
+        {!lines.length && back !== null ? <v.el.Box key="back" flexDirection="row" justifyContent="flex-end">{back.el}</v.el.Box> : null}
       </v.el.Box>
     </v.el.Box>
   )
@@ -298,11 +332,30 @@ export const drawOpenBand = (v: ItemsView, form: RenderElement | null): RenderEl
   return <v.el.Box flexDirection="column" rowGap={form && items ? 1 : 0}>{items}{form}</v.el.Box>
 }
 
-export const drawAnswerMark = (el: ElementTable, style: Style, question: string, key: string, toBand: () => void): RenderElement => (
-  <el.Box key={key} flexDirection="row" columnGap={1}>
-    <el.Button key={`${key}.band`} plain label="put this answer back in the band" onPress={() => toBand()}>
-      <el.Text bold color={inksOf(style).accent}>{ANSWER_GLYPH}</el.Text>
-    </el.Button>
-    <el.Text key="question" dimColor wrap="wrap">{`answer to: ${question}`}</el.Text>
-  </el.Box>
+export const ASK_LABEL = 'ask about this answer: puts a line about it at the head of the prompt'
+
+export const answerPrompt = (question: string, summary: string): string => `About your answer to "${question}" (${summary}): `
+
+const ANSWER_LEAD = /^About your answer to "[^\n]*?" \([^\n]*?\): /
+
+export const withoutLead = (draft: string): string => draft.replace(ANSWER_LEAD, '')
+
+const GUTTER_CELLS = 2
+
+export type AnswerMark = { el: ElementTable; style: Style; question: string; key: string; columns: number; ask: () => void }
+
+export const drawAnswerMark = (m: AnswerMark): RenderElement => (
+  <m.el.Box key={m.key} flexDirection="column">
+    <m.el.Box key="above" paddingLeft={GUTTER_CELLS}>
+      <m.el.Text dimColor wrap="truncate-end">{'─'.repeat(Math.max(0, m.columns - GUTTER_CELLS))}</m.el.Text>
+    </m.el.Box>
+    <m.el.Box key="mark" flexDirection="row">
+      <m.el.Box key="gutter" width={GUTTER_CELLS} flexShrink={0}>
+        <m.el.Button key={`${m.key}.ask`} plain label={ASK_LABEL} onPress={() => m.ask()}>
+          <m.el.Text bold color={inksOf(m.style).accent}>{ANSWER_GLYPH}</m.el.Text>
+        </m.el.Button>
+      </m.el.Box>
+      <m.el.Text key="question" dimColor wrap="wrap">{`answer to: ${m.question}`}</m.el.Text>
+    </m.el.Box>
+  </m.el.Box>
 )

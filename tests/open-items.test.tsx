@@ -2,7 +2,7 @@ import type { SessionMessage } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
 import { HANDOFF_TOOL } from '../hooks/handoff'
-import { ANSWER_TOOL, MID_TURN_NOTE, NOTHING_DONE, NO_MARKS, SIDE_QUESTION_NOTE, allWaiting, answersFrom, askedIn, broughtBack, closedIds, isSetDone, restored, matchedItems, openTests, questionsIn, setName, toolAnswer, toolResolve, unknownItem, waitingCommands, withAsked, withCopied, withDismissed, withRetired } from '../hooks/open-items'
+import { ANSWER_TOOL, NOTHING_DONE, NO_MARKS, allWaiting, answersFrom, broughtBack, closedIds, isSetDone, matchedItems, openTests, questionNote, questionsIn, setName, toolAnswer, toolResolve, unknownItem, waitingCommands, withAsked, withCopied, withDismissed, withRetired } from '../hooks/open-items'
 import { STEPS_TOOL } from '../hooks/steps'
 
 const prompt = (text: string): SessionMessage => ({ role: 'user', text, toolUses: [] })
@@ -19,19 +19,57 @@ test('the answer tool takes a question and a one-line summary of at most 60 char
   expect(toolAnswer({ ...answer('q?', 'a'), extra: 1 })).toEqual({ ok: false, problems: ['extra is not a field (use question, summary)'] })
 })
 
-test('a prompt typed mid-turn always gets the mid-turn note; any other gets the side-question note only when a question sits among other content', () => {
-  expect(askedIn('also, what is accent?', true)).toEqual({ note: MID_TURN_NOTE, questions: ['also, what is accent?'] })
-  expect(askedIn('rename the option', true)).toEqual({ note: MID_TURN_NOTE, questions: [] })
-  expect(askedIn('what does this option do?', false)).toBeUndefined()
-  expect(askedIn('Test #26: tableEdge1 bold ?, checks: 1 ✓ 2 ✗', false)).toBeUndefined()
-  const results26 = 'Test #26: 1 ✓ 2 ✗\nWhat is "accent"? And what are the "Ten seconds of output…" lines?'
-  expect(askedIn(results26, false)).toEqual({ note: SIDE_QUESTION_NOTE, questions: ['What is "accent"?', 'And what are the "Ten seconds of output…" lines?'] })
-  expect(questionsIn('Is it fast? Yes. Why?')).toEqual(['Is it fast?', 'Why?'])
+test('only a question the user ends with two or more question marks is tracked, shown with one', () => {
+  expect(questionsIn('what is accent??')).toEqual(['what is accent?'])
+  expect(questionsIn('what is accent???')).toEqual(['what is accent?'])
+  expect(questionsIn('アクセントは何？？')).toEqual(['アクセントは何?'])
+  expect(questionsIn('what does "accent" mean??')).toEqual(['what does "accent" mean?'])
+  expect(questionsIn('and the lines (the purple ones)??')).toEqual(['and the lines (the purple ones)?'])
+  expect(questionsIn('what is accent? Is it orange?')).toEqual([])
+  expect(questionsIn('why?? and fix the band')).toEqual(['why?'])
+  expect(questionsIn('Test #26: 1 ✓\nWhy does it fold?? Is it fast?')).toEqual(['Why does it fold?'])
+})
+
+test('?? after a space, mid-word or inside code is not a tracked question', () => {
+  expect(questionsIn('a ?? b')).toEqual([])
+  expect(questionsIn('git status says ?? notes.md')).toEqual([])
+  expect(questionsIn('the a??b case')).toEqual([])
+  expect(questionsIn('run `x ?? y`')).toEqual([])
+  expect(questionsIn('see `const a = b ?? c??`')).toEqual([])
+  expect(questionsIn('```ts\nconst why = a ?? b??\n```\nthat is all')).toEqual([])
+  expect(questionsIn('what does `a ?? b` return??')).toEqual(['what does `a ?? b` return?'])
+})
+
+test('the note names the ?? questions of a prompt; a prompt with none has no question to note', () => {
+  expect(questionsIn('rename the option. why?? and what about tables??')).toEqual(['why?', 'and what about tables?'])
+  expect(questionNote(['what is accent?'])).toContain('this question with ?? to keep track of the answer: "what is accent?". For each, call the answer tool')
+  expect(questionNote(['why?', 'and what about tables?'])).toContain('these questions with ?? to keep track of the answer: "why?", "and what about tables?". For each, call the answer tool')
+  expect(questionsIn('what does this option do?')).toEqual([])
+  expect(questionsIn('Test #26: tableEdge1 bold ?, checks: 1 ✓ 2 ✗')).toEqual([])
+})
+
+test('a question typed with ?? is found in the prompt that asked it, whatever the marks', () => {
+  const asked = withAsked(NO_MARKS, ['why does it fold?', 'and what does `a ?? b` return?']).asked
+  expect(answersFrom([prompt('ok. why does it  fold???')], asked).unanswered.map(u => u.question)).toEqual(['why does it fold?'])
+  expect(answersFrom([prompt('and what does `a ?? b` return??')], asked).unanswered.map(u => u.question)).toEqual(['and what does `a ?? b` return?'])
+  expect(answersFrom([prompt('why does it fold?？')], asked).unanswered).toEqual([{ kind: 'unanswered', id: 'q:why does it fold?', question: 'why does it fold?' }])
+  expect(answersFrom([prompt('About your answer to "why does it fold?" (ten rows fit): so why?')], asked).unanswered).toEqual([])
+})
+
+test('a ?? question asked again after its answer waits again, so a new answer call is taken; asked twice before an answer it waits once', () => {
+  const asked = withAsked(NO_MARKS, ['why?']).asked
+  const first = [prompt('why??'), call('a1', ANSWER_TOOL, answer('why?', 'because')), results('a1')]
+  expect(answersFrom(first, asked).unanswered).toEqual([])
+  expect(answersFrom([...first, prompt('hm. why??')], asked).unanswered.map(u => u.question)).toEqual(['why?'])
+  expect(answersFrom([prompt('why??'), prompt('really, why??')], asked).unanswered.map(u => u.question)).toEqual(['why?'])
+  const again = [...first, prompt('hm. why??'), call('a2', ANSWER_TOOL, answer('why?', 'because, again'))]
+  expect(answersFrom(again, asked)).toMatchObject({ unanswered: [], answers: [{ id: 'a1' }, { id: 'a2' }] })
+  expect(answersFrom(again, asked, 'a2').unanswered.map(u => u.question)).toEqual(['why?'])
 })
 
 test('each answer call closes the question it names, or the oldest one asked before it when it names none; the rest are unanswered', () => {
   const asked = withAsked(NO_MARKS, ['what is accent?', 'and the lines?']).asked
-  const messages = [prompt('Test #26 done. what is accent? and the lines?'), call('a1', ANSWER_TOOL, answer('what is accent?', "the theme's orange"))]
+  const messages = [prompt('Test #26 done. what is accent?? and the lines??'), call('a1', ANSWER_TOOL, answer('what is accent?', "the theme's orange"))]
   expect(answersFrom(messages, asked)).toEqual({ answers: [{ kind: 'answer', id: 'a1', question: 'what is accent?', summary: "the theme's orange", target: 'a1' }], unanswered: [{ kind: 'unanswered', id: 'q:and the lines?', question: 'and the lines?' }] })
   const second = [messages[0]!, call('a2', ANSWER_TOOL, answer('And  the LINES?', 'purpose lines'))]
   expect(answersFrom(second, asked).unanswered.map(u => u.question)).toEqual(['what is accent?'])
@@ -112,6 +150,4 @@ test('the resolve tool takes an item and a one-line reason; an item names a test
   expect(closedIds(broughtBack(retired))).toEqual(['h1.0'])
   expect(closedIds(broughtBack(broughtBack(retired)))).toEqual([])
   expect(broughtBack(NO_MARKS)).toBe(NO_MARKS)
-  expect(closedIds(restored(retired, 'h1.0'))).toEqual(['s32'])
-  expect(restored(retired, 'h1.0').undo).toEqual([{ ids: ['s32'], label: '32.' }])
 })

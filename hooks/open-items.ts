@@ -1,6 +1,6 @@
 import type { SessionMessage } from 'claude-code'
 
-import type { AnswerItem, CommandItem, CommandShell, OpenFound, OpenItem, OpenMarks, RunMark, TestItem, UnansweredItem, Verdict } from '../types'
+import type { AnswerItem, CommandItem, CommandShell, OpenFound, OpenItem, OpenMarks, Removal, RunMark, TestItem, UnansweredItem, Verdict } from '../types'
 import { copyAllMark, copyMark, runMark } from './cards'
 import { cardOf, toolHandoff } from './handoff'
 import type { CardKind } from './places'
@@ -16,9 +16,9 @@ export const ANSWER_TOOL = `mcp__prismantis__${ANSWER_TOOL_NAME}`
 export const ANSWER_TOOL_SPEC = {
   name: ANSWER_TOOL_NAME,
   description: [
-    'Mark where your answer to a question the user asked starts, so the user finds it again: the band above the prompt shows the summary with a button that jumps back here.',
+    'Mark where your answer to a question the user marked with ?? starts, so the user finds it again: the band above the prompt shows the summary with a button that jumps back here.',
     'Call it right before you write the answer, then write the full answer in your reply as usual; do not repeat the summary.',
-    'Call it whenever the user asked a question while you were working on something else, once per question.',
+    'Call it once per question the user ended with ?? (the context then lists them), and for no other question: a call while no such question waits for its answer is refused.',
     `summary is one line of at most ${SHORT_LINE} characters that gives the answer itself, not the topic.`,
   ].join(' '),
   inputSchema: {
@@ -35,9 +35,10 @@ export const ANSWER_TOOL_SPEC = {
 
 export const ANSWER_RESULT = 'Shown to the user in the band above the prompt, with a button that jumps back to this point. Write the full answer right after this call.'
 
-export const MID_TURN_NOTE = `prismantis: the user typed this while you were working. If it asks a question, call the ${ANSWER_TOOL_NAME} tool where your answer to it starts, with the question and a one-line summary of the answer (at most ${SHORT_LINE} characters), then write the full answer and go on with the work.`
+export const questionNote = (questions: readonly string[]): string =>
+  `prismantis: the user ended ${questions.length === 1 ? 'this question' : 'these questions'} with ?? to keep track of the answer: ${questions.map(q => JSON.stringify(q)).join(', ')}. For each, call the ${ANSWER_TOOL_NAME} tool right before your answer to it, with the question and a one-line summary of the answer (at most ${SHORT_LINE} characters), then write the full answer and go on with the work.`
 
-export const SIDE_QUESTION_NOTE = `prismantis: besides its main content, this message asks a question. For each such question, call the ${ANSWER_TOOL_NAME} tool right before your answer to it, with the question and a one-line summary of the answer (at most ${SHORT_LINE} characters), so the user finds the answer among the rest of your reply.`
+export const NO_QUESTION_WAITING = `No question the user marked with ?? waits for an answer: call ${ANSWER_TOOL_NAME} only for a question the user ended with ??, and answer any other question in your reply alone.`
 
 export type Answer = { question: string; summary: string }
 
@@ -57,7 +58,7 @@ export const toolAnswer = (input: unknown): AnswerRead => {
   return problems.length || question === undefined || summary === undefined ? { ok: false, problems } : { ok: true, answer: { question, summary } }
 }
 
-export const OPEN_SHAPE = 'openMarks-1'
+export const OPEN_SHAPE = 'openMarks-2'
 
 export const NO_MARKS: OpenMarks = { copied: [], dismissed: [], retired: [], undo: [], asked: [], more: false }
 
@@ -69,21 +70,30 @@ const KEY_ROOM = 300
 
 const collapse = (text: string): string => text.trim().replace(/\s+/g, ' ')
 
-const SEGMENTS = /\n+|(?<=[.!?])\s+/
+const SEGMENTS = /\n+|(?<=[.!?。！？])\s+/
 
-const QUESTION = /[\p{L}\p{N}"'`)\]]\?$/u
+const TRACKED = /[\p{L}\p{N}"'`)\]」』”’][?？]{2,}$/u
 
-const segmentsOf = (text: string): string[] => text.split(SEGMENTS).map(collapse).filter(Boolean)
+const MARKS_RUN = /[?？]{2,}/g
 
-export const questionsIn = (text: string): string[] => segmentsOf(text).filter(segment => QUESTION.test(segment)).map(q => q.slice(0, KEY_ROOM))
+const FENCE = /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gm
 
-export type Asked = { note: string; questions: string[] }
+const INLINE_CODE = /(`+)[^`\n]+?\1/g
 
-export const askedIn = (text: string, midTurn: boolean): Asked | undefined => {
-  const questions = questionsIn(text)
-  if (midTurn) return { note: MID_TURN_NOTE, questions }
-  return questions.length && segmentsOf(text).length > questions.length ? { note: SIDE_QUESTION_NOTE, questions } : undefined
-}
+const HIDDEN_MARK = '\uE000'
+
+const hideCodeMarks = (text: string): string => text.replace(FENCE, '\n').replace(INLINE_CODE, code => code.replace(/[?？]/g, HIDDEN_MARK))
+
+const showCodeMarks = (text: string): string => text.replaceAll(HIDDEN_MARK, '?')
+
+const oneMark = (text: string): string => showCodeMarks(text.replace(MARKS_RUN, '?'))
+
+export const questionsIn = (text: string): string[] =>
+  hideCodeMarks(text)
+    .split(SEGMENTS)
+    .map(collapse)
+    .filter(segment => TRACKED.test(segment))
+    .map(segment => oneMark(segment).slice(0, KEY_ROOM))
 
 const added = (list: readonly string[], items: readonly string[], kept: number): string[] => [...new Set([...list, ...items])].slice(-kept)
 
@@ -93,11 +103,13 @@ export const withCopied = (marks: OpenMarks, key: string): OpenMarks => ({ ...ma
 
 const UNDO_KEPT = 200
 
-const pushed = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks['undo'] => [...marks.undo, { ids: [...ids], label }].slice(-UNDO_KEPT)
+const pushed = (marks: OpenMarks, removal: Removal): OpenMarks['undo'] => [...marks.undo, removal].slice(-UNDO_KEPT)
 
-export const withDismissed = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks => ({ ...marks, dismissed: added(marks.dismissed, ids, KEPT), undo: pushed(marks, ids, label) })
+export const withDismissed = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks => ({ ...marks, dismissed: added(marks.dismissed, ids, KEPT), undo: pushed(marks, { kind: 'one', ids: [...ids], label }) })
 
-export const withRetired = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks => ({ ...marks, retired: added(marks.retired, ids, KEPT), undo: pushed(marks, ids, label) })
+export const withClosedAll = (marks: OpenMarks, ids: readonly string[]): OpenMarks => ({ ...marks, dismissed: added(marks.dismissed, ids, KEPT), undo: pushed(marks, { kind: 'all', ids: [...ids] }) })
+
+export const withRetired = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks => ({ ...marks, retired: added(marks.retired, ids, KEPT), undo: pushed(marks, { kind: 'one', ids: [...ids], label }) })
 
 export const closedIds = (marks: OpenMarks): string[] => [...marks.dismissed, ...marks.retired]
 
@@ -112,8 +124,6 @@ export const broughtBack = (marks: OpenMarks): OpenMarks => {
   const last = marks.undo.at(-1)
   return last ? without(marks, last.ids) : marks
 }
-
-export const restored = (marks: OpenMarks, id: string): OpenMarks => without(marks, [id])
 
 export const toggledMore = (marks: OpenMarks): OpenMarks => ({ ...marks, more: !marks.more })
 
@@ -182,11 +192,7 @@ export const isHandled = (item: CommandItem, marks: OpenMarks, done: Done): bool
 export const waitingCommands = (uses: readonly WaitingUse[], marks: OpenMarks, done: Done): CommandItem[] =>
   uses.flatMap(commandItems).filter(item => !isHandled(item, marks, done))
 
-const askedInMessage = (m: SessionMessage, keys: readonly string[]): string[] => {
-  if (m.role !== 'user' || !m.text.trim()) return []
-  const text = collapse(m.text)
-  return keys.filter(key => text.includes(key))
-}
+const askedInMessage = (m: SessionMessage, keys: readonly string[]): string[] => (m.role === 'user' && m.text.trim() ? questionsIn(m.text).filter(question => keys.includes(question)) : [])
 
 export type Answers = { answers: AnswerItem[]; unanswered: UnansweredItem[] }
 
@@ -197,17 +203,12 @@ const answered = (pending: string[], question: string): void => {
   pending.splice(at === -1 ? 0 : at, 1)
 }
 
-export const answersFrom = (messages: readonly SessionMessage[], asked: readonly string[]): Answers => {
-  const refused = refusedIds(messages)
+export const answersFrom = (messages: readonly SessionMessage[], asked: readonly string[], ignoreCall?: string): Answers => {
+  const refused = new Set([...refusedIds(messages), ...(ignoreCall === undefined ? [] : [ignoreCall])])
   const pending: string[] = []
   const answers: AnswerItem[] = []
-  const seen = new Set<string>()
   for (const m of messages) {
-    for (const key of askedInMessage(m, asked)) {
-      if (seen.has(key)) continue
-      seen.add(key)
-      pending.push(key)
-    }
+    for (const key of askedInMessage(m, asked)) if (!pending.includes(key)) pending.push(key)
     for (const use of callsOf(m, ANSWER_TOOL, refused)) {
       const parsed = toolAnswer(use.input)
       if (!parsed.ok) continue

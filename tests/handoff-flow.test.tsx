@@ -3,7 +3,8 @@ import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
 import { HANDOFF_TOOL } from '../hooks/handoff'
-import { handoffFlow, withFlow } from '../hooks/turns'
+import { ANSWER_TOOL } from '../hooks/open-items'
+import { markFlow, withFlow } from '../hooks/turns'
 
 const card = { entries: [{ kind: 'claude', where: 'here', command: '/reload-plugins', purpose: 'Loads the new build' }] }
 const prompt = (text: string): SessionMessage => ({ role: 'user', text, toolUses: [] })
@@ -29,18 +30,25 @@ const conversation = [
   say('Good.'),
 ]
 
+test('text right after a step that only marked an answer continues the reply, so the ? of the mark leads straight into it', () => {
+  const answered: SessionMessage = { role: 'assistant', text: '', toolUses: [{ tool_use_id: 'a1', tool: ANSWER_TOOL, input: { question: 'why?', summary: 'because' } }] }
+  const flow = markFlow([prompt('go. why??'), answered, results('a1'), say('Because the band folds at ten.')], [ANSWER_TOOL])
+  expect(flow.continued).toEqual({ 'Because the band folds at ten.': true })
+  expect(markFlow([prompt('go. why??'), answered, results('a1'), say('Because the band folds at ten.')], [HANDOFF_TOOL]).continued).toEqual({})
+})
+
 test('text right after a step that only handed off continues the reply', () => {
-  expect(handoffFlow(conversation, HANDOFF_TOOL)).toEqual({ continued: { [AFTER]: true }, mixed: {} })
+  expect(markFlow(conversation, [HANDOFF_TOOL])).toEqual({ continued: { [AFTER]: true }, mixed: {} })
 })
 
 test('a card with no text after it in its turn stays where it was called', () => {
-  const flow = handoffFlow([prompt('go'), handoff('Run this:', 'h1'), results('h1')], HANDOFF_TOOL)
+  const flow = markFlow([prompt('go'), handoff('Run this:', 'h1'), results('h1')], [HANDOFF_TOOL])
   expect(flow).toEqual({ continued: {}, mixed: {} })
 })
 
 test('text after a step that also ran another tool is a real step, not a continuation', () => {
   const both: SessionMessage = { role: 'assistant', text: 'Two things:', toolUses: [{ tool_use_id: 'h1', tool: HANDOFF_TOOL, input: card }, { tool_use_id: 'r1', tool: 'Read', input: {} }] }
-  const flow = handoffFlow([prompt('go'), both, results('h1'), say('Read it.')], HANDOFF_TOOL)
+  const flow = markFlow([prompt('go'), both, results('h1'), say('Read it.')], [HANDOFF_TOOL])
   expect(flow.continued).toEqual({})
 })
 
@@ -129,8 +137,8 @@ const DONE = 'Done.'
 const sameEnds = [prompt('build it'), handoff(BEFORE, 'h1'), results('h1'), say(DONE), prompt('and the docs?'), read('Reading them:', 'r1'), results('r1'), say(DONE)]
 
 test('a text that ends two turns, one under a card and one not, is not a continuation, so no row borrows the other\'s icon', () => {
-  expect(handoffFlow(sameEnds, HANDOFF_TOOL)).toEqual({ continued: {}, mixed: { [DONE]: true } })
-  expect(withFlow({ continued: { [DONE]: true }, mixed: {} }, handoffFlow(sameEnds, HANDOFF_TOOL))).toEqual({ continued: {}, mixed: { [DONE]: true } })
+  expect(markFlow(sameEnds, [HANDOFF_TOOL])).toEqual({ continued: {}, mixed: { [DONE]: true } })
+  expect(withFlow({ continued: { [DONE]: true }, mixed: {} }, markFlow(sameEnds, [HANDOFF_TOOL]))).toEqual({ continued: {}, mixed: { [DONE]: true } })
 })
 
 test('the same text ending two turns draws with its reply icon', { options: { stepMark: true, replyIcon: '●' } }, async ($, on) => {

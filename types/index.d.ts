@@ -44,9 +44,9 @@ export type TrialRun = {
 export type TrialState = { runs: TrialRun[]; band: number | null }
 export type ContinuingStep = { turnId: string; index: number; at: number; end?: number }
 
-export type HandoffFlow = { continued: Record<string, true>; mixed: Record<string, true> }
+export type MarkFlow = { continued: Record<string, true>; mixed: Record<string, true> }
 
-export type Removal = { ids: string[]; label: string }
+export type Removal = { kind: 'one'; ids: string[]; label: string } | { kind: 'all'; ids: string[] }
 
 export type OpenMarks = { copied: string[]; dismissed: string[]; retired: string[]; undo: Removal[]; asked: string[]; more: boolean }
 
@@ -116,7 +116,7 @@ declare module 'claude-code' {
       replies: { durationMs: number; at: number; text: string }[]
       turnSteps: Record<string, true>
       turnWindows: TurnWindow[]
-      handoffFlow: HandoffFlow
+      markFlow: MarkFlow
       continuingSteps: ContinuingStep[]
       placeOrder: string[]
       setupAt: number

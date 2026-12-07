@@ -1,6 +1,6 @@
 import type { SessionMessage } from 'claude-code'
 
-import type { ContinuingStep, HandoffFlow, TurnWindow } from '../types'
+import type { ContinuingStep, MarkFlow, TurnWindow } from '../types'
 import { withRecord } from './clock'
 
 type Turn = { texts: { text: string; afterTool: boolean }[]; hasTools: boolean }
@@ -32,10 +32,10 @@ export const stepTexts = (messages: readonly SessionMessage[]): Record<string, t
   return marks
 }
 
-export const NO_FLOW: HandoffFlow = { continued: {}, mixed: {} }
+export const NO_FLOW: MarkFlow = { continued: {}, mixed: {} }
 
-export const nextHandoffOnly = (prev: boolean, toolNames: readonly string[], text: string, tool: string): boolean => {
-  if (toolNames.length) return toolNames.every(name => name === tool)
+export const nextMarkOnly = (prev: boolean, toolNames: readonly string[], text: string, tools: readonly string[]): boolean => {
+  if (toolNames.length) return toolNames.every(name => tools.includes(name))
   return text ? false : prev
 }
 
@@ -52,16 +52,16 @@ const repeated = (messages: readonly SessionMessage[]): Set<string> => {
 export const refusedIds = (messages: readonly SessionMessage[]): Set<string> =>
   new Set(messages.flatMap(m => (m.toolResults ?? []).filter(result => result.isError).map(result => result.tool_use_id)))
 
-export const handoffFlow = (messages: readonly SessionMessage[], tool: string): HandoffFlow => {
-  const flow: HandoffFlow = { continued: {}, mixed: {} }
+export const markFlow = (messages: readonly SessionMessage[], tools: readonly string[]): MarkFlow => {
+  const flow: MarkFlow = { continued: {}, mixed: {} }
   const refused = refusedIds(messages)
-  let handoffOnly = false
+  let markOnly = false
   for (const m of messages) {
-    if (isTurnStart(m)) handoffOnly = false
+    if (isTurnStart(m)) markOnly = false
     if (m.role === 'user') continue
     const text = m.text.trim()
-    if (text && handoffOnly) flow.continued[text] = true
-    handoffOnly = nextHandoffOnly(handoffOnly, m.toolUses.filter(use => !refused.has(use.tool_use_id)).map(use => use.tool), text, tool)
+    if (text && markOnly) flow.continued[text] = true
+    markOnly = nextMarkOnly(markOnly, m.toolUses.filter(use => !refused.has(use.tool_use_id)).map(use => use.tool), text, tools)
   }
   for (const text of repeated(messages)) if (Object.hasOwn(flow.continued, text)) flow.mixed[text] = true
   return withFlow(NO_FLOW, flow)
@@ -78,7 +78,7 @@ const recent = <T>(record: Record<string, T>): Record<string, T> => Object.fromE
 const unmixed = <T>(record: Record<string, T>, mixed: Record<string, true>): Record<string, T> =>
   recent(Object.fromEntries(Object.entries(record).filter(([text]) => !Object.hasOwn(mixed, text))))
 
-export const withFlow = (kept: HandoffFlow, found: HandoffFlow): HandoffFlow => {
+export const withFlow = (kept: MarkFlow, found: MarkFlow): MarkFlow => {
   const mixed = recent({ ...kept.mixed, ...found.mixed })
   return {
     continued: unmixed({ ...kept.continued, ...found.continued }, mixed),
