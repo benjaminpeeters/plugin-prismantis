@@ -356,6 +356,16 @@ test('a handoff tool call is answered by prismantis, checking places against ear
   expect(refused.deny).toMatch(/call it again with the problems fixed/)
 })
 
+test('a handoff tool call is served at tool.run, after the permission check: a refusal there means no card is answered', async ($, on) => {
+  mock.clock(on, { now: new Date(2026, 11, 4, 16, 0).getTime() })
+  on('session.messages', () => ({ value: [] }) as never)
+  on('tool.check', { tool: HANDOFF_TOOL }, () => ({ decision: 'deny', reason: 'not now' }))
+  const refused = await $.tool.call({ tool: HANDOFF_TOOL, tool_use_id: 'h-9', entries: [RELOAD] } as never)
+  expect(refused.deny).toBeUndefined()
+  expect(refused.result).toMatch(/not now/)
+  expect(refused.result).not.toMatch(/Shown to the user/)
+})
+
 type RowAsk = { surface?: 'terminal' | 'desktop'; id?: string; component?: 'ToolUse' | 'ToolResult'; isErrored?: boolean }
 
 const handoffRow = (input: unknown, { surface = 'terminal', id = 'h-1', component = 'ToolUse', isErrored = false }: RowAsk = {}) => ({

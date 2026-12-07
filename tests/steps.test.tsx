@@ -95,6 +95,16 @@ test('the steps tool call checks places against the earlier steps and handoff ca
   expect(refused.deny).toMatch(/call it again with the problems fixed/)
 })
 
+test('a steps tool call is served at tool.run, after the permission check: a refusal there means no step cards are answered', async ($, on) => {
+  mock.clock(on, { now: new Date(2026, 11, 4, 16, 0).getTime() })
+  on('session.messages', () => ({ value: [] }))
+  on('tool.check', { tool: STEPS_TOOL }, () => ({ decision: 'deny', reason: 'not now' }))
+  const refused = await $.tool.call({ tool: STEPS_TOOL, tool_use_id: 's9', steps: [{ kind: 'check', text: 'the card draws', where: 'here' }] } as never)
+  expect(refused.deny).toBeUndefined()
+  expect(refused.result).toMatch(/not now/)
+  expect(refused.result).not.toMatch(/Shown to the user/)
+})
+
 
 const stepsRow = (input: unknown, surface: 'terminal' | 'desktop', columns = 110) => ({
   plugin: 'prismantis',

@@ -1963,7 +1963,11 @@ export const register: Register = (on, options) => {
       return step
     })
     hideResult(HANDOFF_TOOL)
-    on('tool.call', { tool: HANDOFF_TOOL }, async ($, e) => {
+    on('tool.call', { tool: HANDOFF_TOOL }, async ($, e, next) => {
+      const handoff = toolHandoff(e, await earlierPlaces($, e.tool_use_id))
+      return handoff.ok ? next(e) : { deny: refusal('handoff', handoff.problems) }
+    })
+    on('tool.run', { tool: HANDOFF_TOOL }, async ($, e) => {
       const handoff = toolHandoff(e, await earlierPlaces($, e.tool_use_id))
       if (!handoff.ok) return { deny: refusal('handoff', handoff.problems) }
       await notePlaces($, handoffOpenings(handoff))
@@ -1982,7 +1986,11 @@ export const register: Register = (on, options) => {
       return stepsBox(el, drawn, found.set, card, `s${e.props.tool_use_id}`, columnsOf(e.viewport))
     })
     hideResult(STEPS_TOOL)
-    on('tool.call', { tool: STEPS_TOOL }, async ($, e) => {
+    on('tool.call', { tool: STEPS_TOOL }, async ($, e, next) => {
+      const found = toolSteps(e, await earlierPlaces($, e.tool_use_id))
+      return found.ok ? next(e) : { deny: refusal('steps', found.problems) }
+    })
+    on('tool.run', { tool: STEPS_TOOL }, async ($, e) => {
       const found = toolSteps(e, await earlierPlaces($, e.tool_use_id))
       if (!found.ok) return { deny: refusal('steps', found.problems) }
       await notePlaces($, stepsOpenings(found.set))
