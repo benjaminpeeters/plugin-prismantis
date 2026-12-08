@@ -7,13 +7,14 @@ import type { ItemsView } from '../hooks/open-band'
 import { CLOSE_ALL_TEXT, DISMISS_CELLS, HEAD_ONLY_ROWS, ROW_INDENT, closeAllTitle, backLabel, bandLines, drawOpenBand, elapsedText, foldLimit, foldRow, foldRows, foldSegments, leadSegments, REMIND_LABEL, reminderPrompt, rowFace, rowsOf, withoutLead, timeLabel } from '../hooks/open-band'
 import { ITEM_KINDS, kindInk, kindInks } from '../hooks/cards'
 import { BAND_RUN_ROWS, liveChrome, liveRunLines } from '../hooks/runs'
-import { ANSWER_TOOL, ITEM_AT_ROW, NOTHING_DONE, NO_MARKS, NO_QUESTION_WAITING, RESOLVE_TOOL, questionNote, questionsIn, stampsFrom, timesOfItems, waitingCommands } from '../hooks/open-items'
+import { ANSWER_TOOL, ITEM_AT_ROW, NOTHING_DONE, RECEIVED_ROW, NO_MARKS, NO_QUESTION_WAITING, RESOLVE_TOOL, questionNote, questionsIn, stampsFrom, timesOfItems, waitingCommands } from '../hooks/open-items'
 import { STEPS_TOOL } from '../hooks/steps'
 import { headingColor, tap, width } from '../hooks/render'
 import type { OpenItem } from '../types'
 import type { OpenItemsTime } from '../hooks/theme'
 import { resolveStyle } from '../hooks/theme'
-import { DECIDED, checkedSpec } from '../hooks/trials'
+import type { TrialSpec } from '../hooks/trials'
+import { DECIDED, TRIAL_STATE, bandRun, checkSummary, checkedSpec, noteInRun, startRun } from '../hooks/trials'
 import { DEFAULTS } from './manifest-defaults'
 import { labelled } from './buttons'
 import { recordCopies, recordToasts } from './clipboard-env'
@@ -613,6 +614,79 @@ test('only a prompt with a ?? question carries the question note, mid-turn or no
   expect(seen[0]).toContain(questionNote(['what is accent?']))
   expect(seen[1]).toContain(questionNote(['What is "accent"?']))
   expect(seen.slice(2).map(context => (context ?? []).filter(note => note.startsWith('prismantis: the user ended')))).toEqual([[], []])
+})
+
+const TRIAL: TrialSpec = { name: 'cards', title: 'Sample cards', variables: [{ name: 'edge', what: 'the border', options: [{ short: 'round', say: 'round corners' }, { short: 'square', say: 'square corners' }] }], checks: [{ id: '1', text: 'the border is round' }] }
+
+const bandSend = (...notes: { target: string | null; text: string }[]) =>
+  checkSummary(TRIAL, bandRun(notes.reduce((state, note) => noteInRun(state, 1, { kind: 'add', ...note }), startRun(TRIAL_STATE, TRIAL, {}, '0b4e7f9a-1c2d-4e5f-8a9b-0c1d2e3f4a5b')))!)
+
+type ReceiveOrigin = Parameters<Engine['session']['receive']>[0]['origin']
+
+const enveloped = (text: string) => `<cross-session-message from="uds:/run/user/1000/cc-socks/4632.sock" from-name="trials" from-mode="prompting">\n${text}\n</cross-session-message>`
+
+type Beneath = (e: { text: string }) => { text: string } | { consumed: string }
+
+const receiving = async ($: Engine, on: On, beneath: Beneath = e => ({ text: e.text })) => {
+  const contexts: (readonly string[] | undefined)[] = []
+  on('session.receive', (_, e) => beneath(e) as never)
+  on('prompt.submit', (_, e) => {
+    contexts.push(e.context)
+    return { text: e.text, context: e.context }
+  })
+  const messages: SessionMessage[] = [prompt('build the band')]
+  const rows = await start($, on, messages)
+  const answer = (id: string, question: string) => $.tool.call({ tool: ANSWER_TOOL, tool_use_id: id, question, summary: 'ten rows fit' } as never)
+  const deliver = async (text: string, origin: ReceiveOrigin = { kind: 'peer', plugin: 'prismantis' }) => {
+    const queued = await $.session.receive({ origin, text: enveloped(text) })
+    if (queued.consumed !== undefined) throw new Error(`the delivery was consumed: ${queued.consumed}`)
+    await $.prompt.submit({ text: queued.text, wait: false, origin: { kind: 'peer' } })
+    return queued.text
+  }
+  return { contexts, rows, messages, answer, deliver }
+}
+
+test('a band send whose note or comment holds a ?? paragraph makes it a waiting question in the session it reaches: the model reads the question note and the answer tool takes the call', async ($, on) => {
+  const { contexts, rows, messages, answer, deliver } = await receiving($, on)
+  expect(JSON.stringify(await answer('a1', 'why does it fold?'))).toContain(NO_QUESTION_WAITING)
+  const sent = bandSend({ target: 'edge', text: 'too round. why does it fold??' }, { target: null, text: 'fine otherwise' })
+  const read = await deliver(sent)
+  expect(read).toBe(`${enveloped(sent)}\n\n${questionNote(['too round. why does it fold?'])}`)
+  expect(contexts.at(-1) ?? []).not.toContain(questionNote(['too round. why does it fold?']))
+  expect(rows.filter(row => row.name === ITEM_AT_ROW).map(row => (row.data as { key: string }).key)).toEqual(['q:too round. why does it fold?'])
+  const ui = await $.ui.mount(band())
+  expect(await buttons(ui, REMIND_LABEL)).toBe(1)
+  await ui.unmount()
+  messages.push(call('a2', ANSWER_TOOL, { question: 'too round. why does it fold?', summary: 'ten rows fit' }))
+  expect(JSON.stringify(await answer('a2', 'too round. why does it fold?'))).toContain('band above the prompt')
+  messages.push(call('a3', ANSWER_TOOL, { question: 'too round. why does it fold?', summary: 'ten rows fit' }))
+  expect(JSON.stringify(await answer('a3', 'too round. why does it fold?'))).toContain(NO_QUESTION_WAITING)
+})
+
+test('a band send that a later hook takes keeps no question: nothing reached the model, so nothing waits', async ($, on) => {
+  const { rows, answer } = await receiving($, on, () => ({ consumed: 'muted' }))
+  const queued = await $.session.receive({ origin: { kind: 'peer', plugin: 'prismantis' }, text: enveloped(bandSend({ target: null, text: 'why does it fold??' })) })
+  expect(queued).toEqual({ consumed: 'muted' })
+  expect(rows.filter(row => row.name === ITEM_AT_ROW || row.name === RECEIVED_ROW)).toEqual([])
+  expect(JSON.stringify(await answer('a1', 'why does it fold?'))).toContain(NO_QUESTION_WAITING)
+})
+
+test('a band send without a ?? paragraph, or a peer message prismantis did not compose, passes as it came and adds no waiting question', async ($, on) => {
+  const { rows, answer, deliver } = await receiving($, on)
+  const plain = bandSend({ target: null, text: 'why round?' }, { target: 'edge', text: 'fine' })
+  expect(await deliver(plain)).toBe(enveloped(plain))
+  expect(await deliver('why does it fold??', { kind: 'peer' })).toBe(enveloped('why does it fold??'))
+  expect(await deliver('why does it fold??', { kind: 'peer', plugin: 'other' })).toBe(enveloped('why does it fold??'))
+  expect(rows.filter(row => row.name === ITEM_AT_ROW)).toEqual([])
+  expect(JSON.stringify(await answer('a1', 'why does it fold?'))).toContain(NO_QUESTION_WAITING)
+})
+
+test('a prompt the user typed through Remote Control is tracked as one typed at the terminal; a plugin\'s prompt is not', async ($, on) => {
+  const { contexts } = await receiving($, on)
+  await $.prompt.submit({ text: 'why does it fold??', wait: false, origin: { kind: 'bridge' } })
+  expect(contexts.at(-1)).toContain(questionNote(['why does it fold?']))
+  await $.prompt.submit({ text: 'and the lines??', wait: false, origin: { kind: 'plugin', name: 'other', asUser: true } } as never)
+  expect(contexts.at(-1) ?? []).not.toContain(questionNote(['and the lines?']))
 })
 
 test('the answer tool is refused while no ?? question waits; a call names the question it answers, or else takes the oldest waiting one', async ($, on) => {

@@ -2,7 +2,8 @@ import type { SessionMessage } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
 import { HANDOFF_TOOL } from '../hooks/handoff'
-import { ANSWER_TOOL, NOTHING_DONE, NO_MARKS, allWaiting, answersFrom, broughtBack, closedIds, isSetDone, matchedItems, openTests, questionNote, questionsIn, setName, toolAnswer, toolResolve, unknownItem, waitingCommands, withAsked, withCopied, withDismissed, withRetired } from '../hooks/open-items'
+import { ANSWER_TOOL, NOTHING_DONE, NO_MARKS, RECEIVED_ROW, allWaiting, answersFrom, receivedFrom, receivedRow, broughtBack, closedIds, isSetDone, matchedItems, openTests, questionNote, questionsIn, setName, toolAnswer, toolResolve, unknownItem, waitingCommands, withAsked, withCopied, withDismissed, withRetired } from '../hooks/open-items'
+import type { Asks } from '../hooks/open-items'
 import { STEPS_TOOL } from '../hooks/steps'
 import type { ShellRun } from '../types'
 
@@ -11,6 +12,7 @@ const results = (id: string, isError = false): SessionMessage => ({ role: 'user'
 const call = (id: string, tool: string, input: Record<string, unknown>, text = ''): SessionMessage => ({ role: 'assistant', text, toolUses: [{ tool_use_id: id, tool, input }] })
 const card = (command: string, kind: 'claude' | 'terminal') => ({ entries: [{ kind, where: kind === 'claude' ? 'here' : 'any terminal', command, purpose: 'A step of the work' }] })
 const answer = (question: string, summary: string) => ({ question, summary })
+const asks = (asked: readonly string[]): Asks => ({ asked, received: [], stamps: {} })
 
 test('the answer tool takes a question and a one-line summary of at most 60 characters, and refuses anything else with the reason', () => {
   expect(toolAnswer(answer('what is accent?', "the theme's orange accent colour"))).toEqual({ ok: true, answer: answer('what is accent?', "the theme's orange accent colour") })
@@ -55,42 +57,79 @@ test('the note names the ?? questions of a prompt; a prompt with none has no que
 
 test('a question typed with ?? is found in the prompt that asked it, whatever the marks', () => {
   const asked = withAsked(NO_MARKS, ['why does it fold?', 'and what does `a ?? b` return?']).asked
-  expect(answersFrom([prompt('ok.\n\nwhy does it  fold???')], asked).unanswered.map(u => u.question)).toEqual(['why does it fold?'])
-  expect(answersFrom([prompt('and what does `a ?? b` return??')], asked).unanswered.map(u => u.question)).toEqual(['and what does `a ?? b` return?'])
-  expect(answersFrom([prompt('why does it fold?？')], asked).unanswered).toEqual([{ kind: 'unanswered', id: 'q:why does it fold?', question: 'why does it fold?' }])
-  expect(answersFrom([prompt('About your answer to "why does it fold?" (ten rows fit): so why?')], asked).unanswered).toEqual([])
+  expect(answersFrom([prompt('ok.\n\nwhy does it  fold???')], asks(asked)).unanswered.map(u => u.question)).toEqual(['why does it fold?'])
+  expect(answersFrom([prompt('and what does `a ?? b` return??')], asks(asked)).unanswered.map(u => u.question)).toEqual(['and what does `a ?? b` return?'])
+  expect(answersFrom([prompt('why does it fold?？')], asks(asked)).unanswered).toEqual([{ kind: 'unanswered', id: 'q:why does it fold?', question: 'why does it fold?' }])
+  expect(answersFrom([prompt('About your answer to "why does it fold?" (ten rows fit): so why?')], asks(asked)).unanswered).toEqual([])
+})
+
+test('a line that is only a markup tag ends a paragraph, so a ?? paragraph wrapped in an envelope such as a peer session\'s message is still tracked', () => {
+  expect(questionsIn('<cross-session-message from="uds:/run/x.sock" from-mode="prompting">\nTrial 1: baseline, note: "why fold??"\n\nwhy fold??\n</cross-session-message>')).toEqual(['why fold?'])
+  expect(questionsIn('<note>\nwhy fold??\n</note>\nfix the rest')).toEqual(['why fold?'])
+  expect(questionsIn('why fold?? <br>')).toEqual([])
+})
+
+test('a ?? question sent to this session waits from the time it came: an answer call made after it closes it, one made before it or with no recorded time does not', () => {
+  const received = [{ question: 'why fold?', at: 200 }]
+  const before = [prompt('build it'), call('a1', ANSWER_TOOL, answer('why fold?', 'ten rows fit'))]
+  expect(answersFrom(before, { asked: [], received, stamps: { a1: 100 } }).unanswered.map(u => u.question)).toEqual(['why fold?'])
+  expect(answersFrom(before, { asked: [], received, stamps: {} }).unanswered.map(u => u.question)).toEqual(['why fold?'])
+  expect(answersFrom(before, { asked: [], received, stamps: { a1: 300 } }).unanswered).toEqual([])
+  const both = [prompt('what is accent??'), call('a1', ANSWER_TOOL, answer('the colours', 'pink'))]
+  expect(answersFrom(both, { asked: ['what is accent?'], received, stamps: { a1: 300 } }).unanswered.map(u => u.question)).toEqual(['why fold?'])
+  expect(answersFrom([prompt('build it')], { asked: [], received: [...received, { question: 'why fold?', at: 400 }], stamps: {} }).unanswered.map(u => u.question)).toEqual(['why fold?'])
+})
+
+test('waiting questions keep the order they came in, sent or typed: an answer naming neither closes the oldest, a sent one before a later typed one', () => {
+  const messages = [prompt('build it'), prompt('what is accent??'), call('a1', ANSWER_TOOL, answer('the colours', 'pink'))]
+  const asks = { asked: ['what is accent?'], received: [{ question: 'why fold?', at: 100 }], stamps: { 'q:what is accent?': 200, a1: 300 } }
+  expect(answersFrom(messages, asks).unanswered.map(u => u.question)).toEqual(['what is accent?'])
+  const later = { ...asks, received: [{ question: 'why fold?', at: 250 }] }
+  expect(answersFrom(messages, later).unanswered.map(u => u.question)).toEqual(['why fold?'])
+})
+
+test('a received row holds the question and its time, and is read back as it was kept', () => {
+  const row = receivedRow('why fold?', 100)
+  expect(row).toEqual({ type: 'system', content: [], data: { question: 'why fold?', at: 100 } })
+  expect(receivedFrom([{ role: 'user', text: '', toolUses: [], name: RECEIVED_ROW, data: row.data }])).toEqual([{ question: 'why fold?', at: 100 }])
+})
+
+test('a received row that is not { question, at } fails loudly; well-formed rows are read in order', () => {
+  const row = (data: unknown): SessionMessage => ({ role: 'user', text: '', toolUses: [], name: RECEIVED_ROW, data })
+  expect(receivedFrom([row({ question: 'why?', at: 5 }), { role: 'user', text: '', toolUses: [], name: 'prismantis.itemat', data: {} }])).toEqual([{ question: 'why?', at: 5 }])
+  expect(() => receivedFrom([row({ question: '', at: 5 })])).toThrow('not { question, at }')
 })
 
 test('an answer call closes the pending paragraph it names, by the whole paragraph or by its first sentence, before falling back to the oldest', () => {
   const asked = withAsked(NO_MARKS, ['What is accent?', 'Why fold? It is slow?']).asked
   const ask = prompt('What is accent??\n\nWhy fold? It is slow??')
-  expect(answersFrom([ask, call('a1', ANSWER_TOOL, answer('Why fold?', 'ten rows fit'))], asked).unanswered.map(u => u.question)).toEqual(['What is accent?'])
-  expect(answersFrom([ask, call('a1', ANSWER_TOOL, answer('Why fold? It is slow?', 'ten rows fit'))], asked).unanswered.map(u => u.question)).toEqual(['What is accent?'])
-  expect(answersFrom([ask, call('a1', ANSWER_TOOL, answer('the colours', 'pink'))], asked).unanswered.map(u => u.question)).toEqual(['Why fold? It is slow?'])
+  expect(answersFrom([ask, call('a1', ANSWER_TOOL, answer('Why fold?', 'ten rows fit'))], asks(asked)).unanswered.map(u => u.question)).toEqual(['What is accent?'])
+  expect(answersFrom([ask, call('a1', ANSWER_TOOL, answer('Why fold? It is slow?', 'ten rows fit'))], asks(asked)).unanswered.map(u => u.question)).toEqual(['What is accent?'])
+  expect(answersFrom([ask, call('a1', ANSWER_TOOL, answer('the colours', 'pink'))], asks(asked)).unanswered.map(u => u.question)).toEqual(['Why fold? It is slow?'])
 })
 
 test('a ?? question asked again after its answer waits again, so a new answer call is taken; asked twice before an answer it waits once', () => {
   const asked = withAsked(NO_MARKS, ['why?']).asked
   const first = [prompt('why??'), call('a1', ANSWER_TOOL, answer('why?', 'because')), results('a1')]
-  expect(answersFrom(first, asked).unanswered).toEqual([])
-  expect(answersFrom([...first, prompt('hm.\n\nwhy??')], asked).unanswered.map(u => u.question)).toEqual(['why?'])
-  expect(answersFrom([prompt('why??'), prompt('really\n\nwhy??')], asked).unanswered.map(u => u.question)).toEqual(['why?'])
+  expect(answersFrom(first, asks(asked)).unanswered).toEqual([])
+  expect(answersFrom([...first, prompt('hm.\n\nwhy??')], asks(asked)).unanswered.map(u => u.question)).toEqual(['why?'])
+  expect(answersFrom([prompt('why??'), prompt('really\n\nwhy??')], asks(asked)).unanswered.map(u => u.question)).toEqual(['why?'])
   const again = [...first, prompt('hm.\n\nwhy??'), call('a2', ANSWER_TOOL, answer('why?', 'because, again'))]
-  expect(answersFrom(again, asked)).toMatchObject({ unanswered: [], answers: [{ id: 'a1' }, { id: 'a2' }] })
-  expect(answersFrom(again, asked, 'a2').unanswered.map(u => u.question)).toEqual(['why?'])
+  expect(answersFrom(again, asks(asked))).toMatchObject({ unanswered: [], answers: [{ id: 'a1' }, { id: 'a2' }] })
+  expect(answersFrom(again, asks(asked), 'a2').unanswered.map(u => u.question)).toEqual(['why?'])
 })
 
 test('each answer call closes the question it names, or the oldest one asked before it when it names none; the rest are unanswered', () => {
   const asked = withAsked(NO_MARKS, ['what is accent?', 'and the lines?']).asked
   const messages = [prompt('Test #26 done.\n\nwhat is accent??\n\nand the lines??'), call('a1', ANSWER_TOOL, answer('what is accent?', "the theme's orange"))]
-  expect(answersFrom(messages, asked)).toEqual({ answers: [{ kind: 'answer', id: 'a1', question: 'what is accent?', summary: "the theme's orange", target: 'a1' }], unanswered: [{ kind: 'unanswered', id: 'q:and the lines?', question: 'and the lines?' }] })
+  expect(answersFrom(messages, asks(asked))).toEqual({ answers: [{ kind: 'answer', id: 'a1', question: 'what is accent?', summary: "the theme's orange", target: 'a1' }], unanswered: [{ kind: 'unanswered', id: 'q:and the lines?', question: 'and the lines?' }] })
   const second = [messages[0]!, call('a2', ANSWER_TOOL, answer('And  the LINES?', 'purpose lines'))]
-  expect(answersFrom(second, asked).unanswered.map(u => u.question)).toEqual(['what is accent?'])
+  expect(answersFrom(second, asks(asked)).unanswered.map(u => u.question)).toEqual(['what is accent?'])
   const unnamed = [messages[0]!, call('a3', ANSWER_TOOL, answer('the accent colour', 'the orange'))]
-  expect(answersFrom(unnamed, asked).unanswered.map(u => u.question)).toEqual(['and the lines?'])
+  expect(answersFrom(unnamed, asks(asked)).unanswered.map(u => u.question)).toEqual(['and the lines?'])
   const refused = [...messages, call('a2', ANSWER_TOOL, answer('and the lines?', 'purpose lines')), results('a2', true)]
-  expect(answersFrom(refused, asked).unanswered.map(u => u.question)).toEqual(['and the lines?'])
-  expect(answersFrom([prompt('no questions here')], asked)).toEqual({ answers: [], unanswered: [] })
+  expect(answersFrom(refused, asks(asked)).unanswered.map(u => u.question)).toEqual(['and the lines?'])
+  expect(answersFrom([prompt('no questions here')], asks(asked))).toEqual({ answers: [], unanswered: [] })
 })
 
 test('waiting commands are every hand-off entry of any reply, less refused calls and entries run or copied through their card', () => {
@@ -155,7 +194,7 @@ test('the resolve tool takes an item and a one-line reason; an item names a test
   const items = [
     ...openTests(opened, STEPS_TOOL, TRIALS),
     ...waitingCommands(allWaiting(opened, HANDOFF_TOOL), NO_MARKS, NOTHING_DONE),
-    ...answersFrom([prompt('also: what is accent?'), call('a1', ANSWER_TOOL, answer('what is accent?', 'the orange'))], ['also: what is accent?']).answers,
+    ...answersFrom([prompt('also: what is accent?'), call('a1', ANSWER_TOOL, answer('what is accent?', 'the orange'))], asks(['also: what is accent?'])).answers,
     { kind: 'unanswered' as const, id: 'q:and why?', question: 'and why?' },
   ]
   const ids = (name: string) => matchedItems(items, name).map(i => i.id)

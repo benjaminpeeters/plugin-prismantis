@@ -31,8 +31,8 @@ import type { BandActions, BandCommand, BandPress, BandView } from './trial-band
 import { BAND_KEYS, bandKey, drawTrialForm, missingTrial, stepRing } from './trial-band'
 import type { FormRows, ItemActs, ItemRow, ItemsView } from './open-band'
 import { FOLDED_ROWS, HEAD_ONLY_ROWS, answerPrompt, drawAnswerMark, drawOpenBand, reminderPrompt, withoutLead } from './open-band'
-import type { Done, ItemStamp } from './open-items'
-import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, ITEM_AT_ROW, NOTHING_FOUND, NO_MARKS, NO_QUESTION_WAITING, OPEN_SHAPE, RESOLVE_RESULT, RESOLVE_TOOL, RESOLVE_TOOL_SPEC, allWaiting, answersFrom, broughtBack, closedIds, matchedItems, openTests, questionNote, questionsIn, stampsFrom, timesOfItems, toggledMore, toolAnswer, unansweredKey, toolResolve, unknownItem, commandItems, isHandled, withAsked, withClosedAll, withCopied, withDismissed, withRetired } from './open-items'
+import type { Asks, Done, ItemStamp } from './open-items'
+import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, ITEM_AT_ROW, NOTHING_FOUND, NO_MARKS, NO_QUESTION_WAITING, OPEN_SHAPE, RECEIVED_ROW, RESOLVE_RESULT, RESOLVE_TOOL, RESOLVE_TOOL_SPEC, allWaiting, answersFrom, receivedFrom, receivedRow, broughtBack, closedIds, matchedItems, openTests, questionNote, questionsIn, stampsFrom, timesOfItems, toggledMore, toolAnswer, unansweredKey, toolResolve, unknownItem, commandItems, isHandled, isSentForUser, isTypedByUser, withAsked, withQuestionNote, withClosedAll, withCopied, withDismissed, withRetired } from './open-items'
 import { NO_FLOW, closeWindow, continuesAt, endStep, markFlow, isStep, nextMarkOnly, openWindow, stepTexts, toolInWindow, withFlow } from './turns'
 import { renderLine } from './render-log'
 import type { Entry, NotesView, Release } from './notes'
@@ -1271,13 +1271,24 @@ const stampItem = async ($: EngineInterface, key: string | undefined): Promise<v
   await appendStamps($, [{ key, at: await $.clock.now() }])
 }
 
-const noteAsked = async ($: EngineInterface, e: PromptSubmitInput): Promise<string[]> => {
-  const questions = e.origin.kind === 'composer' && e.command === undefined ? questionsIn(e.text) : []
-  if (!questions.length) return []
-  await update($, openMarks, marks => withAsked(marks, questions))
-  const at = await $.clock.now()
+const stampQuestions = async ($: EngineInterface, questions: readonly string[], at: number): Promise<string[]> => {
   await appendStamps($, questions.map(question => ({ key: unansweredKey(question), at })))
   return [questionNote(questions)]
+}
+
+const noteAsked = async ($: EngineInterface, e: PromptSubmitInput): Promise<string[]> => {
+  const questions = isTypedByUser(e.origin) && e.command === undefined ? questionsIn(e.text) : []
+  if (!questions.length) return []
+  await update($, openMarks, marks => withAsked(marks, questions))
+  return stampQuestions($, questions, await $.clock.now())
+}
+
+const keepReceived = async ($: EngineInterface, questions: readonly string[], at: number): Promise<void> => {
+  for (const question of questions) {
+    const kept = await $.session.append({ message: { ...receivedRow(question, at), name: 'prismantis.received' satisfies typeof RECEIVED_ROW } })
+    if (kept.deny !== undefined) throw new Error(`prismantis: the ?? question "${question}" sent to this session was not kept in it: ${kept.deny}`)
+  }
+  await stampQuestions($, questions, at)
 }
 
 const withContext = (e: PromptSubmitInput, extra: readonly string[]): PromptSubmitInput => (extra.length ? { ...e, context: [...(e.context ?? []), ...extra] } : e)
@@ -1288,16 +1299,22 @@ const readStamps = async ($: EngineInterface): Promise<Record<string, number>> =
   return stampsFrom(rows)
 }
 
+const readAsks = async ($: EngineInterface, stamps: Readonly<Record<string, number>>): Promise<Asks> => {
+  const rows = await $.session.messages({ name: RECEIVED_ROW })
+  if (!Array.isArray(rows)) throw new Error(`prismantis: the ?? questions sent to this session could not be read from it: ${rows.deny}`)
+  return { asked: (await read($, openMarks)).asked, received: receivedFrom(rows), stamps }
+}
+
 const doneMarks = async ($: EngineInterface): Promise<Done> => ({ runs: await read($, handoffRuns), shell: await read($, shellRuns) })
 
 const findOpen = async ($: EngineInterface, style: Style): Promise<void> => {
   const messages = await $.session.messages()
-  const asked = answersFrom(messages, (await read($, openMarks)).asked)
+  const stamps = await readStamps($)
   const found: OpenFound = {
-    ...asked,
+    ...answersFrom(messages, await readAsks($, stamps)),
     tests: style.steps ? openTests(messages, STEPS_TOOL, TRIAL_SPECS.map(t => ({ name: t.name, title: t.title }))) : [],
     commands: style.handoff ? allWaiting(messages, HANDOFF_TOOL).flatMap(commandItems) : [],
-    stamps: await readStamps($),
+    stamps,
   }
   await update($, openFound, () => found)
 }
@@ -1308,7 +1325,7 @@ const settleTurn = async ($: EngineInterface, style: Style, markOnly: Map<string
 }
 
 const questionWaits = async ($: EngineInterface, ignoreCall: string | undefined): Promise<boolean> =>
-  answersFrom(await $.session.messages(), (await read($, openMarks)).asked, ignoreCall).unanswered.length > 0
+  answersFrom(await $.session.messages(), await readAsks($, await readStamps($)), ignoreCall).unanswered.length > 0
 
 const openItemsOf = async ($: EngineInterface, found: OpenFound, working: boolean): Promise<OpenItem[]> => {
   const marks = await read($, openMarks)
@@ -2303,7 +2320,7 @@ export const register: Register = (on, options) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (style.clock !== 'off' && (e.origin.kind === 'composer' || e.origin.kind === 'bridge')) {
+    if (style.clock !== 'off' && isTypedByUser(e.origin)) {
       const at = await $.clock.now()
       await update($, sent, list => withRecord(list, { text: promptKey(e.text), at }))
     }
@@ -2314,6 +2331,16 @@ export const register: Register = (on, options) => {
     const submitted = await next(withContext(e, hinted ? [...hintsFor(style, latex, prompts++), ...notes] : notes))
     await findOpen($, style)
     return submitted
+  })
+
+  on('session.receive', async ($, e, next) => {
+    if (!isSentForUser(e)) return next(e)
+    const questions = questionsIn(e.text)
+    if (!questions.length) return next(e)
+    const at = await $.clock.now()
+    const queued = await next({ ...e, text: withQuestionNote(e.text, [questionNote(questions)]) })
+    if (queued.consumed === undefined) await keepReceived($, questions, at)
+    return queued
   })
 
   let landing = ''

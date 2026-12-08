@@ -3,7 +3,7 @@ import type { ElementTable, RenderElement } from 'claude-code'
 import type { ItemKind } from './cards'
 import { PROMPT, kindInk } from './cards'
 import type { AnswerItem, CommandItem, OpenItem, Removal, TestItem, UnansweredItem } from '../types'
-import { firstSentence } from './open-items'
+import { firstSentence, trackedParagraph } from './open-items'
 import { fitText, tap, width } from './render'
 import type { OpenItemsTime, Style } from './theme'
 import { inksOf } from './trial-band'
@@ -351,7 +351,7 @@ export const answerPrompt = (question: string, summary: string): string => `Abou
 
 const ANSWER_LEAD = /^(?:About your answer to "[^\n]*?" \([^\n]*?\): |Reminder: you have not answered this yet:\n\n[^\n]*?\?\?\n\n)/
 
-export const reminderPrompt = (question: string): string => `Reminder: you have not answered this yet:\n\n${question.replace(/[?？]+$/, '')}??\n\n`
+export const reminderPrompt = (question: string): string => `Reminder: you have not answered this yet:\n\n${trackedParagraph(question)}\n\n`
 
 export const withoutLead = (draft: string): string => draft.replace(ANSWER_LEAD, '')
 

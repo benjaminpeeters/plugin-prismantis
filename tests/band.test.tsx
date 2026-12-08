@@ -8,6 +8,7 @@ import type { BandActions } from '../hooks/trial-band'
 import { BAND_KEYS, KEYS_LINE, NOTES_LINE, bandKey, drawTrialForm, legendLines, rowDetail, stepRing } from '../hooks/trial-band'
 import type { TrialSpec } from '../hooks/trials'
 import { LEGEND_KEY, MOVE_KEY, SEND_KEY, TRIAL_STATE, afterLead, bandRun, checkInRun, checkKey, checkEditKey, checkSummary, keptNotes, legendInRun, markInRun, moveInRun, noteInRun, noteLead, noteProblem, noteReply, optionKey, pickInRun, picksLine, readNote, rowOf, rowsChosen, selectInRun, selectKey, startRun, tabInRun, tabKey, variableEditKey } from '../hooks/trials'
+import { questionsIn } from '../hooks/open-items'
 import { tap, width } from '../hooks/render'
 import { resolveStyle } from '../hooks/theme'
 import { DEFAULTS } from './manifest-defaults'
@@ -42,6 +43,17 @@ const promptStandIn = (on: Parameters<TestBody>[1]) => {
   })
   return filled
 }
+
+test('a ?? paragraph in a note or a comment follows the sent line as a paragraph of its own, ending in ??, so the session that reads it tracks it; a send without one is the line alone', () => {
+  const state = startRun(TRIAL_STATE, SPEC, {}, null)
+  const asked = noteInRun(noteInRun(noteInRun(state, 1, add('edge', 'too round.\n\nwhy round??')), 1, add(null, 'looks fine. Why a star??')), 1, add(null, 'and `a ?? b`, fine?'))
+  const sent = checkSummary(SPEC, run(asked))
+  expect(sent).toBe('Sample cards trial 1: baseline, picks: edge1 round ?, mark1 dot ?, checks: 1 ○ 2 ○, comments: edge "too round.\\n\\nwhy round??", note: "looks fine. Why a star??" "and `a ?? b`, fine?"\n\nwhy round??\n\nlooks fine. Why a star??')
+  expect(questionsIn(sent)).toEqual(['why round?', 'looks fine. Why a star?'])
+  const plain = noteInRun(state, 1, add(null, 'why round?'))
+  expect(checkSummary(SPEC, run(plain))).toBe('Sample cards trial 1: baseline, picks: edge1 round ?, mark1 dot ?, checks: 1 ○ 2 ○, note: "why round?"')
+  expect(questionsIn(checkSummary(SPEC, run(plain)))).toEqual([])
+})
 
 test('a mark is set by a click and cleared by a second click on it; another mark replaces it', () => {
   const state = startRun(TRIAL_STATE, SPEC, {}, null)

@@ -1,6 +1,7 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { TrialDelivery, TrialMark, TrialRun, TrialRunView, TrialState, TrialTab } from '../types'
+import { questionsIn, trackedParagraph } from './open-items'
 import { doubled, withEntry } from './places'
 import type { Style } from './theme'
 
@@ -212,13 +213,16 @@ const quoted = (notes: readonly string[]): string => notes.map(n => JSON.stringi
 
 export const noteTargets = (feature: TrialSpec): string[] => [...feature.variables.map(v => v.name), ...feature.checks.map(c => c.id)]
 
+const askedIn = (notes: readonly string[]): string[] => [...new Set(notes.flatMap(questionsIn))]
+
 export const checkSummary = (feature: TrialSpec, run: TrialRun): string => {
   const commented = noteTargets(feature).filter(t => run.comments[t] !== undefined)
-  return [
+  const line = [
     `${trialHead(feature, run.run, run.picks)}, picks: ${picksLine(feature, run)}, checks: ${feature.checks.map(c => `${c.id} ${markGlyph(run.checks[c.id])}`).join(' ')}`,
     ...(commented.length ? [`comments: ${commented.map(t => `${t} ${quoted(run.comments[t]!)}`).join(' ')}`] : []),
     ...(run.note.length ? [`note: ${quoted(run.note)}`] : []),
   ].join(', ')
+  return [line, ...askedIn([...commented.flatMap(t => run.comments[t]!), ...run.note]).map(trackedParagraph)].join('\n\n')
 }
 
 const ROW_KEYS = { opt: 'variable', vedit: 'variable', choose: 'variable', check: 'check', cedit: 'check' } as const

@@ -1,4 +1,4 @@
-import type { SessionMessage } from 'claude-code'
+import type { EngineInterface, PromptOrigin, SessionMessage, SessionReceiveInput } from 'claude-code'
 
 import type { AnswerItem, CommandItem, OpenFound, OpenItem, OpenMarks, Removal, RunMark, ShellRun, TestItem, UnansweredItem } from '../types'
 import { copyAllMark, copyMark, isCommand, runMark } from './cards'
@@ -86,12 +86,46 @@ const showCodeMarks = (text: string): string => text.replaceAll(HIDDEN_MARK, '?'
 
 const oneMark = (text: string): string => showCodeMarks(text.replace(MARKS_RUN, '?'))
 
+const TAG_LINE = /^[ \t]*<\/?[A-Za-z][\w.:-]*(?:\s[^<>\n]*)?\/?>[ \t]*$/gm
+
 export const questionsIn = (text: string): string[] =>
   hideCodeMarks(text)
+    .replace(TAG_LINE, '')
     .split(PARAGRAPHS)
     .map(collapse)
     .filter(paragraph => TRACKED.test(paragraph))
     .map(oneMark)
+
+export const trackedParagraph = (question: string): string => `${question.replace(/[?？]+$/, '')}??`
+
+export const isTypedByUser = (origin: PromptOrigin): boolean => origin.kind === 'composer' || origin.kind === 'bridge'
+
+const SENDER = 'prismantis'
+
+export const isSentForUser = (e: SessionReceiveInput): boolean => e.agentId === undefined && e.origin.kind === 'peer' && 'plugin' in e.origin && e.origin.plugin === SENDER
+
+export const withQuestionNote = (text: string, notes: readonly string[]): string => [text, ...notes].join('\n\n')
+
+export const RECEIVED_ROW = 'prismantis.received'
+
+export type Received = { question: string; at: number }
+
+const isReceived = (data: unknown): data is Received =>
+  isObject(data) && typeof data.question === 'string' && data.question !== '' && typeof data.at === 'number' && Number.isFinite(data.at)
+
+export const receivedFrom = (rows: readonly SessionMessage[]): Received[] =>
+  rows
+    .filter(row => row.name === RECEIVED_ROW)
+    .map(row => {
+      if (!isReceived(row.data)) throw new Error(`prismantis: a ${RECEIVED_ROW} row of this session holds ${JSON.stringify(row.data)}, not { question, at }: the ?? questions sent to this session cannot be tracked`)
+      return row.data
+    })
+
+type AppendedRow = Omit<Parameters<EngineInterface['session']['append']>[0]['message'], 'name'>
+
+export const receivedRow = (question: string, at: number): AppendedRow => ({ type: 'system', content: [], data: { question, at } satisfies Received })
+
+export type Asks = { asked: readonly string[]; received: readonly Received[]; stamps: Readonly<Record<string, number>> }
 
 const added = (list: readonly string[], items: readonly string[], kept: number): string[] => [...new Set([...list, ...items])].slice(-kept)
 
@@ -181,19 +215,37 @@ const answered = (pending: string[], question: string): void => {
   pending.splice(at === -1 ? 0 : at, 1)
 }
 
-export const answersFrom = (messages: readonly SessionMessage[], asked: readonly string[], ignoreCall?: string): Answers => {
+const timeOf = (stamps: Readonly<Record<string, number>>, key: string): number => stamps[key] ?? Number.NEGATIVE_INFINITY
+
+const arrivals = (received: readonly Received[], pend: (question: string) => void) => {
+  const queue = [...received].sort((a, b) => a.at - b.at)
+  return (upTo: number): void => {
+    while (queue.length && queue[0]!.at <= upTo) pend(queue.shift()!.question)
+  }
+}
+
+export const answersFrom = (messages: readonly SessionMessage[], asks: Asks, ignoreCall?: string): Answers => {
   const refused = new Set([...refusedIds(messages), ...(ignoreCall === undefined ? [] : [ignoreCall])])
   const pending: string[] = []
+  const pend = (question: string): void => {
+    if (!pending.includes(question)) pending.push(question)
+  }
+  const arrive = arrivals(asks.received, pend)
   const answers: AnswerItem[] = []
   for (const m of messages) {
-    for (const key of askedInMessage(m, asked)) if (!pending.includes(key)) pending.push(key)
+    for (const key of askedInMessage(m, asks.asked)) {
+      arrive(timeOf(asks.stamps, unansweredKey(key)))
+      pend(key)
+    }
     for (const use of callsOf(m, ANSWER_TOOL, refused)) {
       const parsed = toolAnswer(use.input)
       if (!parsed.ok) continue
+      arrive(timeOf(asks.stamps, use.tool_use_id))
       answered(pending, parsed.answer.question)
       answers.push({ kind: 'answer', id: use.tool_use_id, question: parsed.answer.question, summary: parsed.answer.summary, target: use.tool_use_id })
     }
   }
+  arrive(Number.POSITIVE_INFINITY)
   return { answers, unanswered: pending.map(question => ({ kind: 'unanswered', id: unansweredKey(question), question })) }
 }
 
