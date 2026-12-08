@@ -4,10 +4,10 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { HANDOFF_TOOL } from '../hooks/handoff'
 import type { ItemsView } from '../hooks/open-band'
-import { ARROW_CYAN, CLOSE_ALL_TEXT, HEAD_ONLY_ROWS, closeAllTitle, KIND_COLORS, backLabel, bandLines, drawOpenBand, elapsedText, foldLimit, foldRow, foldRows, foldSegments, rowFace, rowsOf, timeLabel } from '../hooks/open-band'
+import { ARROW_CYAN, CLOSE_ALL_TEXT, DISMISS_CELLS, HEAD_ONLY_ROWS, ROW_INDENT, closeAllTitle, KIND_COLORS, backLabel, bandLines, drawOpenBand, elapsedText, foldLimit, foldRow, foldRows, foldSegments, rowFace, rowsOf, timeLabel } from '../hooks/open-band'
 import { ANSWER_TOOL, ITEM_AT_ROW, NOTHING_DONE, NO_MARKS, NO_QUESTION_WAITING, RESOLVE_TOOL, questionNote, stampsFrom, timesOfItems, waitingCommands } from '../hooks/open-items'
 import { STEPS_TOOL } from '../hooks/steps'
-import { width } from '../hooks/render'
+import { tap, width } from '../hooks/render'
 import type { OpenItemsTime } from '../hooks/theme'
 import type { OpenItem } from '../types'
 import { resolveStyle } from '../hooks/theme'
@@ -40,6 +40,7 @@ test('the band looks decided in the answers and openband trials stay in the deci
   expect(DECIDED.filter(d => d.feature === 'answers').map(d => [d.variable, d.pick])).toEqual([['row', 'lead'], ['stack', 'separate'], ['jump', 'arrow'], ['kindColumn', 'none'], ['summary', 'both'], ['kindColors', 'bright'], ['timeLook', 'brackets'], ['rowJump', 'tint'], ['hoverInk', 'swap'], ['foldRow', 'chip']])
   expect(DECIDED.filter(d => d.feature === 'openband').map(d => [d.variable, d.pick, d.decided])).toEqual([['chipPlace', 'bottom', '2026-12-05'], ['timeShow', 'right', '2026-12-05']])
   expect(DECIDED.filter(d => d.feature === 'closeall').map(d => [d.variable, d.pick, d.decided])).toEqual([['closePlace', 'corner', '2026-12-07'], ['closeLabel', 'chip words', '2026-12-07']])
+  expect(DECIDED.filter(d => d.feature === 'timealign').map(d => [d.variable, d.pick, d.decided])).toEqual([['timeAlign', 'drop last', '2026-12-08']])
   const again = { name: 'answers', title: 'Open items band', variables: [{ name: 'foldRow', what: 'the fold row', options: [{ short: 'chip', say: 'a chip' }] }], checks: [] }
   expect(() => checkedSpec(again)).toThrow('The answers trial offers foldRow, decided on 2026-12-04 (chip)')
 })
@@ -296,12 +297,24 @@ test('close all shows only while two or more items are open', async ($, on) => {
 
 const many = Array.from({ length: 14 }, (_, n) => [handoff(`m${n}`, `/command-${n}`), results(`m${n}`)]).flat()
 
-const jumpWidths = async (ui: { findAll: (q: { type: 'Button' }) => Promise<{ key?: string; text?: string }[]> }) =>
-  (await ui.findAll({ type: 'Button' })).filter(b => b.key === 'open.more' || b.key?.startsWith('open.jump.')).map(b => width(b.text ?? ''))
+const lineTexts = async (ui: { findAll: (q: { type: 'Button' }) => Promise<{ key?: string; text?: string }[]> }) =>
+  (await ui.findAll({ type: 'Button' })).filter(b => b.key === 'open.more' || b.key?.startsWith('open.jump.')).map(b => b.text ?? '')
 
-const sized = (columns: number) => ({ ...band(), props: { ...band().props, bodyColumns: columns - 5 }, viewport: { ...band().viewport, columns } })
+const sized = (columns: number) => ({ ...band(), props: { ...band().props, bodyColumns: columns - ENGINE_MARK_CELLS }, viewport: { ...band().viewport, columns } })
 
 const two = [prompt('two'), handoff('o1', '/reload-plugins'), results('o1'), handoff('o2', 'tsc -p .', 'terminal'), results('o2')]
+
+const ENGINE_MARK_CELLS = 5
+
+const GAP_CELLS = 1
+
+const BACK_TEXT = tap('↺')
+
+const rowTextCells = (bandColumns: number): number => bandColumns - ROW_INDENT - DISMISS_CELLS - GAP_CELLS
+
+const trailCells = (...texts: string[]): number => texts.reduce((sum, text) => sum + width(text) + GAP_CELLS, 0)
+
+const TIME_END = /\[(?:(?:\d+d )?\d+h\d\d|no time)\]\s*$/
 
 const LAST_LINES: readonly (readonly [string, SessionMessage[], string])[] = [
   ['[ close all ] and ↺', conversation, 'open.dismiss.a1'],
@@ -311,14 +324,18 @@ const LAST_LINES: readonly (readonly [string, SessionMessage[], string])[] = [
 
 for (const [last, messages, dismiss] of LAST_LINES) {
   for (const columns of [80, 120]) {
-    test(`at ${columns} columns, with ${last} on the last line, every row keeps its time in one column: the text of every line is as wide`, async ($, on) => {
+    test(`at ${columns} columns, with ${last} on the last line, every other row ends with its time at the band's right edge, and the last line gives its time slot to the controls`, async ($, on) => {
       await start($, on, messages)
       const ui = await $.ui.mount(sized(columns))
       await ui.press({ key: dismiss })
-      const widths = await jumpWidths(ui)
-      expect(widths.length).toBeGreaterThan(0)
-      expect(new Set(widths).size).toBe(1)
-      expect(widths[0]).toBeLessThan(columns - 8)
+      const texts = await lineTexts(ui)
+      const full = rowTextCells(columns - ENGINE_MARK_CELLS)
+      const others = texts.slice(0, -1)
+      const lastText = texts.at(-1)!
+      expect(new Set(others.map(width))).toEqual(others.length ? new Set([full]) : new Set())
+      expect(others.every(text => TIME_END.test(text))).toBe(true)
+      expect(TIME_END.test(lastText)).toBe(false)
+      expect(width(lastText)).toBe(full - (messages === two ? trailCells(BACK_TEXT) : trailCells(CLOSE_ALL_TEXT, BACK_TEXT)))
       expect((await ui.find({ type: 'Text', text: CLOSE_ALL_TEXT })) !== undefined).toBe(messages !== two)
       await ui.unmount()
     })
@@ -353,7 +370,7 @@ test('every row kind hovers as one even full-width bar: one hover for the row, t
   expect(new Set(faces.map(f => JSON.stringify(f.rowHover))).size).toBe(1)
   expect(new Set(faces.flatMap(f => f.segments.map(seg => JSON.stringify(seg.hover)))).size).toBe(1)
   expect(faces.flatMap(f => f.segments.filter(seg => 'backgroundColor' in seg))).toEqual([])
-  expect(new Set(faces.map(f => f.segments.reduce((sum, seg) => sum + width(seg.text), 0)))).toEqual(new Set([160 - 2 - 3 - 1]))
+  expect(new Set(faces.map(f => f.segments.reduce((sum, seg) => sum + width(seg.text), 0)))).toEqual(new Set([rowTextCells(160)]))
   expect(faces[0]!.segments[0]!.hover).toEqual({ color: '#334455', backgroundColor: 'text', dimColor: false, bold: false })
 })
 
@@ -441,7 +458,7 @@ test('↺ takes no line of its own: it sits at the right end of the last band li
   const v = { ...view(), columns: 120 } as ItemsView
   const row = rowsOf(v)[0]!
   const cells = (trail: number) => rowFace(v, row, 8, '#334455', trail).segments.reduce((sum, seg) => sum + width(seg.text), 0)
-  expect(cells(0) - cells(width(' ↺ ') + 1)).toBe(width(' ↺ ') + 1)
+  expect(cells(0) - cells(trailCells(BACK_TEXT))).toBe(trailCells(BACK_TEXT))
   expect(backLabel({ closed: [], undo: [], more: false })).toBeUndefined()
   const lines = (open: boolean) => bandLines(foldRows(rowsOf(view(items(), { more: open })), open, 4)).map(r => r.key)
   expect([lines(false).at(-1), lines(true).at(-1)]).toEqual(['fold', 'fold'])

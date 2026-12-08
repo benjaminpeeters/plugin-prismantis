@@ -331,6 +331,7 @@ export const DECIDED: readonly Decision[] = checkedDecisions([
   { feature: 'answermark', variable: 'answerGutter', pick: 'replace', decided: '2026-12-07' },
   { feature: 'answermark', variable: 'answerPrompt', pick: 'summary', decided: '2026-12-07' },
   { feature: 'answermark', variable: 'answerAbove', pick: 'rule', decided: '2026-12-07' },
+  { feature: 'timealign', variable: 'timeAlign', pick: 'drop last', decided: '2026-12-08' },
 ])
 
 const refuseDecided = (feature: TrialSpec): void => {

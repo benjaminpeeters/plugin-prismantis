@@ -114,7 +114,7 @@ export const rowsOf = (v: ItemsView): ItemRow[] =>
 
 export const FOLDED_ROWS = 10
 
-const ROW_INDENT = 2
+export const ROW_INDENT = 2
 
 export const MAX_ROWS = 200
 
@@ -203,8 +203,8 @@ const fitSegments = (segments: readonly Segment[], room: number): Segment[] => {
   return out
 }
 
-const segmentsOf = (v: ItemsView, line: BandLine, timeCell: number, room: number): Segment[] => {
-  const right = rightSegments(v, line)
+const segmentsOf = (v: ItemsView, line: BandLine, timeCell: number, room: number, timed: boolean): Segment[] => {
+  const right = timed ? rightSegments(v, line) : []
   const rightWidth = right.reduce((sum, seg) => sum + width(seg.text), 0)
   const fitted = fitSegments(leftSegments(v, line, timeCell), room - rightWidth)
   const used = fitted.reduce((sum, seg) => sum + width(seg.text), 0) + rightWidth
@@ -217,15 +217,15 @@ type Part = { key: string; el: RenderElement; cells: number }
 
 const partsCells = (parts: readonly Part[]): number => parts.reduce((sum, part) => sum + part.cells + 1, 0)
 
-const lineRoom = (v: ItemsView, reserve: number): number => v.columns - ROW_INDENT - DISMISS_CELLS - 1 - reserve
+const lineRoom = (v: ItemsView, trail: number): number => v.columns - ROW_INDENT - DISMISS_CELLS - 1 - trail
 
 export const hoverOf = (tint: string | undefined): { color: string | undefined; backgroundColor: string; dimColor: false; bold: false } => ({ color: tint, backgroundColor: 'text', dimColor: false, bold: false })
 
 export type RowFace = { rowHover: { backgroundColor: string | undefined }; segments: (Segment & { hover: ReturnType<typeof hoverOf> })[] }
 
-export const rowFace = (v: ItemsView, line: BandLine, timeCell: number, tint: string | undefined, reserve = 0): RowFace => ({
+export const rowFace = (v: ItemsView, line: BandLine, timeCell: number, tint: string | undefined, trail = 0, timed = true): RowFace => ({
   rowHover: { backgroundColor: tint },
-  segments: segmentsOf(v, line, timeCell, lineRoom(v, reserve)).map(seg => ({ ...seg, hover: hoverOf(tint) })),
+  segments: segmentsOf(v, line, timeCell, lineRoom(v, trail), timed).map(seg => ({ ...seg, hover: hoverOf(tint) })),
 })
 
 const lineButton = (v: ItemsView, line: BandLine, face: RowFace): RenderElement => {
@@ -243,18 +243,16 @@ const lineButton = (v: ItemsView, line: BandLine, face: RowFace): RenderElement 
   )
 }
 
-const lineOf = (v: ItemsView, line: BandLine, timeCell: number, reserve: number, trail: readonly Part[]): RenderElement => {
+const lineOf = (v: ItemsView, line: BandLine, timeCell: number, trail: readonly Part[]): RenderElement => {
   const { Box } = v.el
   const tint = inksOf(v.style).current
-  const face = rowFace(v, line, timeCell, tint, reserve)
-  const room = reserve - partsCells(trail)
+  const face = rowFace(v, line, timeCell, tint, partsCells(trail), trail.length === 0)
   const focused = v.focus === jumpKey(line)
   return (
     <Box key={line.key} flexDirection="row" columnGap={1} hover={face.rowHover} {...(focused ? { backgroundColor: tint } : {})}>
       {fixed(v, 'dismiss', line.noun === 'fold' ? <Box width={DISMISS_CELLS} /> : dismissButton(v, line))}
       {lineButton(v, line, face)}
       {trail.map(part => fixed(v, part.key, part.el))}
-      {room > 0 ? fixed(v, 'reserve', <Box width={room - 1} />) : null}
     </Box>
   )
 }
@@ -314,11 +312,10 @@ const itemsSection = (v: ItemsView): RenderElement | null => {
   if (!lines.length && !back) return null
   const timeCell = Math.max(0, ...fold.drawn.map(row => width(timeLabel(v, row.time))))
   const last = lines.length - 1
-  const reserve = partsCells(corner)
   return (
     <v.el.Box key="open" flexDirection="column" backgroundColor={inksOf(v.style).ground}>
       <v.el.Box key="rows" flexDirection="column" paddingLeft={ROW_INDENT}>
-        {lines.map((line, i) => lineOf(v, line, timeCell, reserve, i === last ? corner : []))}
+        {lines.map((line, i) => lineOf(v, line, timeCell, i === last ? corner : []))}
         {beyondLine(v, fold)}
         {!lines.length && back !== null ? <v.el.Box key="back" flexDirection="row" justifyContent="flex-end">{back.el}</v.el.Box> : null}
       </v.el.Box>

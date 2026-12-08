@@ -76,7 +76,11 @@ Dependencies and licenses:
 
 Every live test or look choice handed to the user is a `/prismantis try <feature>` trial: look options and checks in its band, results sent with one click. Typed commands and "tell me" text are only for what a band cannot hold (opening a session, an open question). Load the `user-test` skill before writing one.
 
-A look is chosen in a real session, on the real case, never from a text mockup or a description in prose. Build the choice as a trial command:
+A look is chosen in a real session, on the real case, never from a text mockup or a description in prose.
+
+A fix that changes what is drawn is a look choice whenever more than one layout could fix it: alignment, spacing, placement, wrapping, what moves where. It goes through a trial like any other look and is never settled in code. This binds whoever writes a brief as much as the agent that carries it out: a brief never says "pick the one that ..." for anything drawn. An agent that meets such a choice builds the trial instead of choosing, and says so in its report.
+
+Build the choice as a trial command:
 
 - `/prismantis try <feature> <variable><n> [<variable><n> ...]`, e.g. `/prismantis try tables tableEdge2 tableHeader3`. Each open variable is named after the option it decides, letters only, and each of its options gets a number.
 - Option 1 of every variable is the baseline, so every command draws the same content with only the named variables changed. Variables combine in one command, so the final mix can be checked as a whole.
