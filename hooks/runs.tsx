@@ -32,6 +32,9 @@ export const clockOf = (ms: number): string => {
   return `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, '0')} s`
 }
 
+export const latestRun = (runs: readonly ShellRun[]): ShellRun | undefined =>
+  runs.reduce<ShellRun | undefined>((last, run) => (last === undefined || run.startedAt > last.startedAt ? run : last), undefined)
+
 export const isSuccess = (run: ShellRun): boolean => run.state === 'done' && run.ending === 'exit' && run.code === 0
 
 const HELD = /this repeats an? (\S+) (?:call|script) that is not allowed/
@@ -368,7 +371,7 @@ export const drawSubWindow = (el: ElementTable, style: Style, run: BackgroundShe
 }
 
 export const drawRunResult = (el: ElementTable, style: Style, runs: readonly ShellRun[], tools: ShellTools, fold: DetailsFold, key: string, foldId: string, room: number): RenderElement[] => {
-  const latest = runs[0]
+  const latest = latestRun(runs)
   if (latest === undefined) return []
   if (latest.runner !== 'background') return [<el.Box key={`${key}.runline`}>{drawStatus(el, style, latest, null, { lead: [], tail: [] })}</el.Box>]
   const view = latest.view
@@ -397,13 +400,21 @@ export const drawLiveRun = (el: ElementTable, style: Style, run: BackgroundShell
   )
 }
 
+export const RUN_CLOSE_TEXT = ' × '
+
+export const BAND_RUN_ROWS = 10
+
+export const liveChrome = (style: Style): number => 1 + (style.handoffRun.line === 'two' ? 2 : 1) + (windowBox(style).borderStyle ? 2 : 0)
+
+export const liveRunLines = (style: Style, run: BackgroundShellRun): number => Math.max(1, Math.min(BAND_RUN_ROWS - liveChrome(style), run.output.length))
+
 const runLabel = (style: Style, runner: Runner): string => `${style.runIcon} ${runnerWord(runner)}`
 
 export const shellCellWidth = (style: Style): number =>
   style.handoffRun.runners.reduce((sum, runner) => sum + Math.max(width(cardGlyph(runLabel(style, runner))), width(cardGlyph(`■ ${runnerWord(runner)}`))), 0)
 
 export const shellMark = ({ Box, Text }: ElementTable, style: Style, runs: readonly ShellRun[]): RenderElement => {
-  const latest = runs[0]
+  const latest = latestRun(runs)
   const shown = latest === undefined ? null : statusOf(style, latest, null)
   return <Box key="mark" width={MARK_WIDTH} flexShrink={0}><Text color={shown?.tint}>{shown?.mark ?? ''}</Text></Box>
 }
@@ -422,7 +433,7 @@ const isRunning = (run: ShellRun): run is RunningRun => run.state === 'running'
 export const shellButtons = ({ Box }: ElementTable, style: Style, command: string, mark: string, tools: ShellTools, key: string): RenderElement[] => {
   const first = command.split('\n')[0]!
   const runs = tools.runs[mark] ?? []
-  const last = runs[0]?.runner
+  const last = latestRun(runs)?.runner
   return style.handoffRun.runners.map(runner => {
     const word = runnerWord(runner)
     const swap = swapOf(runs.filter(isRunning).find(r => r.runner === runner.kind), word, first)

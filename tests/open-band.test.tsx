@@ -4,12 +4,14 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { HANDOFF_TOOL } from '../hooks/handoff'
 import type { ItemsView } from '../hooks/open-band'
-import { ARROW_CYAN, CLOSE_ALL_TEXT, DISMISS_CELLS, HEAD_ONLY_ROWS, ROW_INDENT, closeAllTitle, KIND_COLORS, backLabel, bandLines, drawOpenBand, elapsedText, foldLimit, foldRow, foldRows, foldSegments, rowFace, rowsOf, timeLabel } from '../hooks/open-band'
-import { ANSWER_TOOL, ITEM_AT_ROW, NOTHING_DONE, NO_MARKS, NO_QUESTION_WAITING, RESOLVE_TOOL, questionNote, stampsFrom, timesOfItems, waitingCommands } from '../hooks/open-items'
+import { CLOSE_ALL_TEXT, DISMISS_CELLS, HEAD_ONLY_ROWS, ROW_INDENT, closeAllTitle, backLabel, bandLines, drawOpenBand, elapsedText, foldLimit, foldRow, foldRows, foldSegments, leadSegments, REMIND_LABEL, reminderPrompt, rowFace, rowsOf, withoutLead, timeLabel } from '../hooks/open-band'
+import { ITEM_KINDS, kindInk, kindInks } from '../hooks/cards'
+import { BAND_RUN_ROWS, liveChrome, liveRunLines } from '../hooks/runs'
+import { ANSWER_TOOL, ITEM_AT_ROW, NOTHING_DONE, NO_MARKS, NO_QUESTION_WAITING, RESOLVE_TOOL, questionNote, questionsIn, stampsFrom, timesOfItems, waitingCommands } from '../hooks/open-items'
 import { STEPS_TOOL } from '../hooks/steps'
-import { tap, width } from '../hooks/render'
-import type { OpenItemsTime } from '../hooks/theme'
+import { headingColor, tap, width } from '../hooks/render'
 import type { OpenItem } from '../types'
+import type { OpenItemsTime } from '../hooks/theme'
 import { resolveStyle } from '../hooks/theme'
 import { DECIDED, checkedSpec } from '../hooks/trials'
 import { DEFAULTS } from './manifest-defaults'
@@ -129,14 +131,52 @@ test('the band folds to fit the rows Claude Code gives it, so its own ↓ N more
   expect(fold.drawn.length + (fold.hidden.length ? 1 : 0)).toBeLessThanOrEqual(8)
 })
 
-test('commands are ordinary rows sorted with the rest; the → of an answer is cyan', () => {
+test("commands are ordinary rows sorted with the rest; the → of an answer takes the answer's kind colour", () => {
   expect(rowsOf(view(items(), { closed: ['c.0', 'q:why?'] })).map(r => r.key)).toEqual(['accent', 'output', 'c.1', 'c.2', 't33', 'c.3', 't32', 'c.4', 't31', 'c.5', 't30', 't29'])
-  expect(rowsOf(view())[0]!.pieces[1]).toEqual({ text: ' → ', color: ARROW_CYAN })
+  expect(rowsOf(view())[0]!.pieces[1]).toEqual({ text: ' → ', color: kindInk(resolveStyle(DEFAULTS), 'answer') })
 })
 
-test('the five kinds have five different colours, none the theme accent', () => {
-  expect(new Set(Object.values(KIND_COLORS)).size).toBe(5)
-  expect(Object.values(KIND_COLORS)).not.toContain(resolveStyle(DEFAULTS).theme.accent)
+test("each kind's glyph takes its card's colour: Claude Code inputs the Claude orange, terminal commands heading 1, test sets heading 2, answers emphasis, unanswered questions the removed red", () => {
+  const style = resolveStyle(DEFAULTS)
+  const t = style.theme
+  expect(kindInks(style)).toEqual({ hex: { answer: t.emphasis, unanswered: t.diffRemoved, test: headingColor(t, 2), terminal: headingColor(t, 1) }, brand: 'claude' })
+  for (const row of rowsOf(view())) expect(leadSegments(style, row)[0]!.color).toBe(kindInk(style, row.kind))
+})
+
+test('mono draws every kind with no colour, and a light preset takes its own theme colours, not dark-theme ones', () => {
+  const mono = resolveStyle({ ...DEFAULTS, theme: 'mono' })
+  for (const kind of ITEM_KINDS) expect(kindInk(mono, kind)).toBeUndefined()
+  for (const row of rowsOf({ ...view(), style: mono } satisfies ItemsView)) expect(leadSegments(mono, row).every(seg => seg.color === undefined)).toBe(true)
+  const light = resolveStyle({ ...DEFAULTS, theme: 'github-light' })
+  expect(kindInk(light, 'claude')).toBe('claude')
+  expect(kindInk(light, 'terminal')).toBe(headingColor(light.theme, 1))
+})
+
+test('the looks decided in the kindink trial stay in the decided list', () => {
+  expect(DECIDED.filter(d => d.feature === 'kindink').map(d => [d.variable, d.pick, d.decided])).toEqual([['kindMap', 'cards', '2026-12-08'], ['question', 'emph', '2026-12-08'], ['testInk', 'h2', '2026-12-08'], ['itemRows', 'stack', '2026-12-08'], ['setRows', 'only', '2026-12-08'], ['claudeInk', 'claude', '2026-12-08'], ['shellInk', 'h1', '2026-12-08'], ['askedMark', '! red', '2026-12-08'], ['askedTap', 'remind+reask', '2026-12-08'], ['runClose', 'cross', '2026-12-08'], ['frameInk', 'full', '2026-12-08'], ['stepFrame', 'step', '2026-12-08']])
+})
+
+test('a run in the band never takes more than 10 rows, head, status and frame included, whatever its output', () => {
+  const style = resolveStyle(DEFAULTS)
+  const mono = resolveStyle({ ...DEFAULTS, theme: 'mono' })
+  const run = (lines: number) => ({ id: 'r', command: 'ls', startedAt: 0, runner: 'background' as const, view: 'band' as const, output: Array.from({ length: lines }, () => ({ stream: 'stdout' as const, text: 'x' })), lineCount: lines, state: 'running' as const })
+  for (const s of [style, mono]) {
+    expect(liveChrome(s) + liveRunLines(s, run(400))).toBe(BAND_RUN_ROWS)
+    expect(liveRunLines(s, run(0))).toBe(1)
+  }
+  expect(liveRunLines(style, run(2))).toBe(2)
+})
+
+test('the Claude orange is the engine colour claude, and none in mono', () => {
+  const brand = (theme: string) => kindInk(resolveStyle({ ...DEFAULTS, theme }), 'claude')
+  expect(brand('catppuccin-mocha')).toBe('claude')
+  expect(brand('mono')).toBeUndefined()
+})
+
+test('a click on an unanswered row puts a reminder and the question again with ?? at the head of the prompt, as a paragraph of its own so it is tracked again', () => {
+  expect(reminderPrompt('why does it fold?')).toBe('Reminder: you have not answered this yet:\n\nwhy does it fold??\n\n')
+  expect(questionsIn(reminderPrompt('why does it fold?') + 'and the draft')).toEqual(['why does it fold?'])
+  expect(withoutLead(reminderPrompt('why?') + 'draft')).toBe('draft')
 })
 
 test('past the rows that fit (10 at most), every older item of any kind folds under one row; open, all show above it; never more than 200 rows', () => {
@@ -183,13 +223,13 @@ const start = async ($: Engine, on: On, messages: SessionMessage[], kept: Sessio
 const buttons = async (ui: { findAll: (q: { type: 'Button' }) => Promise<{ props: Record<string, unknown> }[]> }, label: string) =>
   (await ui.findAll({ type: 'Button' })).filter(b => b.props.label === label).length
 
-test('without a trial the band lists the real open items: the answer, the open test and each waiting command, each with a jump', async ($, on) => {
+test("without a trial the band lists the real open items: the answer, the open test and each waiting hand-off command, each with a jump; a test set's command steps get no row of their own", async ($, on) => {
   const toasts = recordToasts(on)
   await start($, on, conversation)
   const ui = await $.ui.mount(band())
   expect(await buttons(ui, 'jump to the answer in the transcript')).toBe(1)
   expect(await buttons(ui, "jump to the test's first card in the transcript")).toBe(1)
-  expect(await buttons(ui, "jump to the command's card in the transcript")).toBe(3)
+  expect(await buttons(ui, "jump to the command's card in the transcript")).toBe(2)
   expect(await labelled(ui, 'choose the current row option as your pick (x)')).toBeUndefined()
   await ui.press({ key: 'open.jump.a1' })
   expect(toasts).toContain('Could not jump to the answer: no implementation for ui.scroll')
@@ -223,9 +263,9 @@ test('a test set leaves the band once a tell answer with its label arrives; a co
   expect(copies).toEqual(['claude plugin test .'])
   await row.unmount()
   const each = await $.ui.mount(band())
-  expect(await buttons(each, "jump to the command's card in the transcript")).toBe(2)
-  await each.press({ key: 'open.dismiss.h1.0' })
   expect(await buttons(each, "jump to the command's card in the transcript")).toBe(1)
+  await each.press({ key: 'open.dismiss.h1.0' })
+  expect(await buttons(each, "jump to the command's card in the transcript")).toBe(0)
   await each.unmount()
 })
 
@@ -242,15 +282,15 @@ test('the band never waits for session.append, which sec-default withholds from 
   const commands = () => buttons(ui, "jump to the command's card in the transcript")
   const tests = () => buttons(ui, "jump to the test's first card in the transcript")
   const answers = () => buttons(ui, 'jump to the answer in the transcript')
-  expect([await commands(), await tests(), await answers()]).toEqual([3, 1, 1])
+  expect([await commands(), await tests(), await answers()]).toEqual([2, 1, 1])
   messages.push(handoff('h7', '/prismantis demo'), results('h7'))
   await $.session.append({ message: { type: 'system', name: 'prismantis.other', content: [], data: {} } } as never)
-  expect(await commands()).toBe(3)
+  expect(await commands()).toBe(2)
   await step($, 't1', 0)
-  expect(await commands()).toBe(4)
+  expect(await commands()).toBe(3)
   messages.push(handoff('h8', 'tsc -p .', 'terminal'))
   await $.tool.call({ tool: HANDOFF_TOOL, tool_use_id: 'h8', ...card('tsc -p .', 'terminal') } as never)
-  expect(await commands()).toBe(5)
+  expect(await commands()).toBe(4)
   messages.push(prompt('why a band??'))
   await $.prompt.submit({ text: 'why a band??', wait: false, origin: { kind: 'composer' } })
   messages.push(call('a2', ANSWER_TOOL, { question: 'why a band?', summary: 'to find answers again' }))
@@ -270,21 +310,21 @@ test('close all removes every open item at once; one ↺ brings the whole batch 
   await start($, on, conversation)
   const ui = await $.ui.mount(band())
   const rows = () => buttons(ui, 'remove this item from the band')
-  expect(await rows()).toBe(5)
+  expect(await rows()).toBe(4)
   await ui.press({ key: 'open.closeall' })
   expect(await rows()).toBe(0)
-  expect(await buttons(ui, 'bring back the 5 items you closed with close all')).toBe(1)
+  expect(await buttons(ui, 'bring back the 4 items you closed with close all')).toBe(1)
   await ui.press({ key: 'open.back' })
-  expect(await rows()).toBe(5)
+  expect(await rows()).toBe(4)
   expect(await labelled(ui, 'open.back')).toBeUndefined()
   await ui.press({ key: 'open.dismiss.a1' })
   await ui.press({ key: 'open.closeall' })
-  expect(await buttons(ui, 'bring back the 4 items you closed with close all · 1 more removed before it')).toBe(1)
+  expect(await buttons(ui, 'bring back the 3 items you closed with close all · 1 more removed before it')).toBe(1)
   await ui.press({ key: 'open.back' })
-  expect(await rows()).toBe(4)
+  expect(await rows()).toBe(3)
   expect(await buttons(ui, 'jump to the answer in the transcript')).toBe(0)
   await ui.press({ key: 'open.back' })
-  expect(await rows()).toBe(5)
+  expect(await rows()).toBe(4)
   await ui.unmount()
 })
 
@@ -407,14 +447,15 @@ test('the answer tool is answered by prismantis and refuses a bad call; its row 
 })
 
 test('every kind of item has a × in the band: answer, unanswered question, open test and waiting commands', async ($, on) => {
-  const side = 'Test #26: 1 ✓ 2 ✗\nWhat is the fill palette??'
+  const side = 'Test #26: 1 ✓ 2 ✗\n\nWhat is the fill palette??'
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
   await start($, on, [...conversation, prompt(side)])
   await $.prompt.submit({ text: side, wait: false, origin: { kind: 'composer' } })
   const ui = await $.ui.mount(band())
-  expect(await buttons(ui, 'remove this item from the band')).toBe(6)
-  await ui.press({ key: 'open.dismiss.q:What is the fill palette?' })
   expect(await buttons(ui, 'remove this item from the band')).toBe(5)
+  expect(await buttons(ui, REMIND_LABEL)).toBe(1)
+  await ui.press({ key: 'open.dismiss.q:What is the fill palette?' })
+  expect(await buttons(ui, 'remove this item from the band')).toBe(4)
   await ui.unmount()
 })
 
@@ -495,7 +536,7 @@ test('after a resume the band reads the same times from the session: a tool call
   expect(await ui.find({ type: 'Text', text: /^\[no time\]\s+$/ })).toBeTruthy()
   await ui.unmount()
   await $.tool.call({ tool: HANDOFF_TOOL, tool_use_id: 'h9', ...card('/reload-plugins', 'claude') } as never)
-  await $.prompt.submit({ text: 'Test #26: 1 ✓\nWhat is the fill palette??', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'Test #26: 1 ✓\n\nWhat is the fill palette??', wait: false, origin: { kind: 'composer' } })
   expect(stampsFrom(rows)).toMatchObject({ h9: new Date(2026, 11, 4, 16, 40).getTime(), 'q:What is the fill palette?': new Date(2026, 11, 4, 16, 40).getTime() })
 })
 
@@ -566,7 +607,7 @@ test('only a prompt with a ?? question carries the question note, mid-turn or no
   on('session.messages', () => ({ value: [] }))
   on('session.append', (_, e, next) => next(e))
   await $.prompt.submit({ text: 'what is accent??', wait: false, origin: { kind: 'composer' }, turnId: 't1' } as never)
-  await $.prompt.submit({ text: 'Test #26: 1 ✓ 2 ✗\nWhat is "accent"??', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'Test #26: 1 ✓ 2 ✗\n\nWhat is "accent"??', wait: false, origin: { kind: 'composer' } })
   await $.prompt.submit({ text: 'what is accent?', wait: false, origin: { kind: 'composer' }, turnId: 't1' } as never)
   await $.prompt.submit({ text: 'Test #26: 1 ✓ 2 ✗\nWhat is "accent"?', wait: false, origin: { kind: 'composer' } })
   expect(seen[0]).toContain(questionNote(['what is accent?']))
@@ -580,7 +621,7 @@ test('the answer tool is refused while no ?? question waits; a call names the qu
   await start($, on, messages)
   const answer = (id: string, question: string) => $.tool.call({ tool: ANSWER_TOOL, tool_use_id: id, question, summary: 'the orange' } as never)
   expect(JSON.stringify(await answer('a1', 'what is accent?'))).toContain(NO_QUESTION_WAITING)
-  const asked = 'build the band. what is accent?? and the lines??'
+  const asked = 'build the band.\n\nwhat is accent??\n\nand the lines??'
   messages.push(prompt(asked))
   await $.prompt.submit({ text: asked, wait: false, origin: { kind: 'composer' } })
   messages.push(call('a2', ANSWER_TOOL, { question: 'And the LINES?', summary: 'purpose lines' }))

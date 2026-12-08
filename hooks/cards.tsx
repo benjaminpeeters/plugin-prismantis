@@ -1,12 +1,12 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 
-import type { RunMark } from '../types'
+import type { CommandShell, RunMark } from '../types'
 import type { CardKind, Opening } from './places'
 import { HERE, opensElsewhere } from './places'
 import type { CopyButton } from './render'
 import type { ShellTools } from './runs'
-import { fitText, foldRows, markText, previewBand, shellSegments, softBand, width } from './render'
-import type { PlaceStyle, Style } from './theme'
+import { fitText, foldRows, headingColor, markText, previewBand, shellSegments, softBand, width } from './render'
+import type { PlaceStyle, Style, Theme } from './theme'
 
 export type SlashCommand = { command: string; args: string }
 
@@ -48,7 +48,7 @@ export const runnable = (e: CardEntry): SlashCommand | undefined => {
   return match ? { command: match[1]!, args: (match[2] ?? '').trim() } : undefined
 }
 
-export const isCommand = (kind: CardKind): boolean => kind === 'claude' || kind === 'terminal'
+export const isCommand = (kind: CardKind): kind is CommandShell => kind === 'claude' || kind === 'terminal'
 
 const hasText = (kind: CardKind): boolean => isCommand(kind) || kind === 'type'
 
@@ -56,7 +56,7 @@ export const BADGE: Record<CardKind, string> = { claude: 'Claude Command', termi
 
 export const PROMPT: Record<CardKind, string> = { claude: '❯', terminal: '$', type: '»', do: '', check: '', tell: '' }
 
-const PLACE_TOKENS = ['codeString', 'codeFlag', 'path', 'emphasis', 'codeCommand', 'number', 'link', 'heading'] as const
+const PLACE_TOKENS = ['codeString', 'path', 'codeCommand', 'number', 'link', 'heading', 'inlineCode', 'tableHeader', 'bullet', 'quote'] as const
 
 export const FRAME = 4
 
@@ -77,27 +77,95 @@ const LABEL_GAP = 1
 export type Painted = (where: string | undefined) => string | undefined
 
 export const paintPlaces = (style: Style, entries: readonly CardEntry[], known: readonly string[]): Painted => {
-  const t = style.theme
   const order = [...known]
   for (const e of entries) {
     for (const name of [e.where, e.opens?.name]) if (name && name !== HERE && !order.includes(name)) order.push(name)
   }
   const here = accentOf(style)
-  const colors = [...new Set(PLACE_TOKENS.map(token => t[token]))].filter((color): color is string => color !== undefined && color !== here)
+  const colors = style.placeColors
   return where => (where === undefined ? undefined : where === HERE ? here : colors[order.indexOf(where) % colors.length])
 }
 
-export const accentOf = (style: Style): string | undefined => style.theme.accent ?? style.theme.link
+export type PlacePalette = { offered: string[]; colors: string[]; tokens: readonly string[] }
+
+export const placePalette = (theme: Theme): PlacePalette => {
+  const defined = PLACE_TOKENS.map(token => theme[token]).filter((color): color is string => color !== undefined)
+  const offered = defined.filter((color, i) => defined.findIndex(other => other.toLowerCase() === color.toLowerCase()) === i)
+  const taken = new Set(kindColors(theme).map(color => color.toLowerCase()))
+  return { offered, colors: offered.filter(color => !taken.has(color.toLowerCase())), tokens: PLACE_TOKENS }
+}
+
+export const RUN_PURPLE = '#b48ead'
+
+const openInk = (theme: Theme): string | undefined => theme.codeFlag
+
+const kindColors = (theme: Theme): string[] => {
+  const kinds = Object.values(inksOf(theme).hex)
+  return [accentInk(theme), ...kinds, checkInk(theme), theme.ask, theme.agent, RUN_PURPLE, openInk(theme)].filter((color): color is string => color !== undefined)
+}
+
+const accentInk = (theme: Theme): string | undefined => theme.accent ?? theme.link
+
+export const accentOf = (style: Style): string | undefined => accentInk(style.theme)
+
+export const ITEM_KINDS = ['answer', 'unanswered', 'test', 'claude', 'terminal'] as const
+
+export type ItemKind = (typeof ITEM_KINDS)[number]
+
+export type KindInks = { hex: Record<Exclude<ItemKind, 'claude'>, string | undefined>; brand: string | undefined }
+
+const questionInk = (theme: Theme): string | undefined => theme.emphasis
+
+const inksOf = (t: Theme): KindInks => ({
+  hex: { answer: questionInk(t), unanswered: t.diffRemoved, test: headingColor(t, 2), terminal: headingColor(t, 1) },
+  brand: t.brand,
+})
+
+export const kindInks = (style: Style): KindInks => inksOf(style.theme)
+
+export type CardFrame = { border: 'round' | 'bold'; ink: string | undefined }
+
+const cardKind = (kinds: readonly CardKind[]): CommandShell | null => {
+  const first = kinds[0]
+  return first !== undefined && isCommand(first) && kinds.every(kind => kind === first) ? first : null
+}
+
+const checkInk = (theme: Theme): string | undefined => theme.diffAdded
+
+export const isOpenEntry = (e: CardEntry): e is CardEntry & { opens: Opening } => e.kind === 'do' && e.opens !== undefined
+
+const entryInk = (style: Style, e: CardEntry): string | undefined => {
+  if (e.kind === 'check') return checkInk(style.theme)
+  if (isOpenEntry(e)) return openInk(style.theme)
+  if (isCommand(e.kind)) return kindInk(style, e.kind)
+  return style.theme.codeComment
+}
+
+export const entryFrame = (style: Style, e: CardEntry): CardFrame => ({ border: e.opens === undefined ? 'round' : 'bold', ink: entryInk(style, e) })
+
+export const cardFrame = (style: Style, entries: readonly CardEntry[]): CardFrame => {
+  const only = entries.length === 1 ? entries[0] : undefined
+  if (only !== undefined) return entryFrame(style, only)
+  const kind = cardKind(entries.map(e => e.kind))
+  return { border: 'round', ink: kind === null ? style.theme.codeComment : kindInk(style, kind) }
+}
+
+export const drawFramed = (el: ElementTable, frame: CardFrame, cardWidth: number, body: RenderElement, key: string): RenderElement => (
+  <el.Box key={key} width={cardWidth} borderStyle={frame.border} borderColor={frame.ink} paddingX={1} flexDirection="column">
+    {body}
+  </el.Box>
+)
+
+export const kindInk = (style: Style, kind: ItemKind): string | undefined => (kind === 'claude' ? kindInks(style).brand : kindInks(style).hex[kind])
 
 const badgeColor = (style: Style, kind: CardKind): string | undefined => {
   const t = style.theme
   switch (kind) {
     case 'claude':
-      return t.link
     case 'terminal':
-      return t.codeCommand
+      return kindInk(style, kind)
     case 'check':
-      return t.diffAdded
+      return checkInk(style.theme)
     case 'tell':
       return accentOf(style)
     case 'type':
@@ -245,7 +313,7 @@ const placeSegs = (e: CardEntry): Seg[] => {
 const segsWidth = (style: Style, segs: readonly Seg[]): number =>
   segs.reduce((sum, seg) => sum + ('text' in seg ? width(seg.text) : width(placeLabel(seg.place)) + PLACE_EXTRA[style.placeStyle]), 0)
 
-const drawPlace = (el: ElementTable, style: Style, color: string | undefined, name: string, key: string): RenderElement => {
+export const drawPlace = (el: ElementTable, style: Style, color: string | undefined, name: string, key: string): RenderElement => {
   switch (style.placeStyle) {
     case 'chip':
       return markText(el, 'badge', color, style.background, ` ${name} `, key)

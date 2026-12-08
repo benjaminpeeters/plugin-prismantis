@@ -47,7 +47,7 @@ It refuses the call, saying what is wrong, when:
    - Every later step at that place gives the same name in `where`.
    - `"any terminal"` is only for a lone terminal command that nothing after it uses, such as one `sudo` install handed over with the `handoff` tool. It takes no `opens`. Never use it in a set of steps.
 5. Text the user types is a `type` step (or `claude`/`terminal`) holding the exact text. Never paraphrase it.
-6. Timing and risks go in `warning` on the step they concern, such as "Do 2.5 and 2.6 while it counts". `note` says why, in one line.
+6. Timing and risks go in `warning` on the step they concern, such as "Do 2.5 and 2.6 while it counts". `note` says why, in one line. A `do` step with `opens` takes no `note` or `warning`, because its Open card is one row: put the risk on the next step or into the step's text.
 7. What the user reports back comes last, as `tell` steps, one question each. Give `answers` for the likely replies. A click on an answer puts "2.10: <answer>" in this session's prompt, so give the set a `label`.
 8. One call per set. Number the sets of the conversation: `title` "Test #2: runner temp files" and `label` "2.", so its steps read 2.1, 2.2.
 

@@ -1,16 +1,12 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 
-import { PROMPT } from './cards'
+import type { ItemKind } from './cards'
+import { PROMPT, kindInk } from './cards'
 import type { AnswerItem, CommandItem, OpenItem, Removal, TestItem, UnansweredItem } from '../types'
+import { firstSentence } from './open-items'
 import { fitText, tap, width } from './render'
 import type { OpenItemsTime, Style } from './theme'
 import { inksOf } from './trial-band'
-
-export type Kind = 'answer' | 'unanswered' | 'test' | 'claude' | 'terminal'
-
-export const KIND_COLORS: Record<Kind, string> = { answer: '#4FC1FF', unanswered: '#F14C4C', test: '#C586C0', claude: '#4EC9B0', terminal: '#E5C07B' }
-
-export const ARROW_CYAN = '#29B8DB'
 
 export type OpenView = { closed: readonly string[]; undo: readonly Removal[]; more: boolean }
 
@@ -18,7 +14,9 @@ type Segment = { text: string; bold?: boolean; dim?: boolean; color?: string }
 
 type Noun = 'answer' | 'card' | 'question' | 'set'
 
-export type ItemRow = { noun: Noun; key: string; label: string; ids: string[]; glyph: string; kind: Kind; time: number | undefined; pieces: Segment[]; target: string | undefined }
+type RowBase = { key: string; label: string; ids: string[]; glyph: string; kind: ItemKind; time: number | undefined; pieces: Segment[] }
+
+export type ItemRow = (RowBase & { noun: 'question'; target: undefined }) | (RowBase & { noun: Exclude<Noun, 'question'>; target: string })
 
 export type FoldLine = { noun: 'fold'; key: 'fold'; count: number }
 
@@ -55,7 +53,15 @@ const ANSWER_GLYPH = '?'
 
 type Times = Readonly<Record<string, number>>
 
-const answerRow = (item: AnswerItem, times: Times): ItemRow => ({
+const answerInk = (style: Style): { color: string } | { dim: true } => {
+  const ink = kindInk(style, 'answer')
+  return ink === undefined ? { dim: true } : { color: ink }
+}
+
+const questionSegment = (style: Style, text: string): Segment => ({ text, ...answerInk(style) })
+
+
+const answerRow = (item: AnswerItem, times: Times, style: Style): ItemRow => ({
   noun: 'answer',
   key: item.id,
   ids: [item.id],
@@ -63,11 +69,11 @@ const answerRow = (item: AnswerItem, times: Times): ItemRow => ({
   glyph: ANSWER_GLYPH,
   kind: 'answer',
   time: times[item.id],
-  pieces: [{ text: item.question, dim: true }, { text: ' → ', color: ARROW_CYAN }, { text: item.summary }],
+  pieces: [questionSegment(style, firstSentence(item.question)), questionSegment(style, ' → '), { text: item.summary }],
   target: item.target,
 })
 
-const unansweredRow = (item: UnansweredItem, times: Times): ItemRow => ({ noun: 'question', key: item.id, label: item.question, ids: [item.id], glyph: '!', kind: 'unanswered', time: times[item.id], pieces: [{ text: 'unanswered: ', dim: true }, { text: item.question }], target: undefined })
+const unansweredRow = (item: UnansweredItem, times: Times): ItemRow => ({ noun: 'question', key: item.id, label: item.question, ids: [item.id], glyph: '!', kind: 'unanswered', time: times[item.id], pieces: [{ text: 'unanswered: ', dim: true }, { text: firstSentence(item.question) }], target: undefined })
 
 const testRow = (item: TestItem, times: Times): ItemRow => ({ noun: 'set', key: item.id, label: item.name, ids: [item.id], glyph: '#', kind: 'test', time: times[item.id], pieces: [{ text: item.name }], target: item.target })
 
@@ -76,7 +82,7 @@ const firstLine = (command: string): string => {
   return rows.length > 1 ? `${rows[0]} …` : rows[0]!
 }
 
-const shellKind = (item: CommandItem): Kind => (item.shell === 'claude' ? 'claude' : 'terminal')
+const shellKind = (item: CommandItem): ItemKind => (item.shell === 'claude' ? 'claude' : 'terminal')
 
 const commandRow = (item: CommandItem, times: Times): ItemRow => ({
   noun: 'card',
@@ -90,10 +96,10 @@ const commandRow = (item: CommandItem, times: Times): ItemRow => ({
   target: item.target,
 })
 
-const rowOf = (item: OpenItem, times: Times): ItemRow => {
+const rowOf = (item: OpenItem, times: Times, style: Style): ItemRow => {
   switch (item.kind) {
     case 'answer':
-      return answerRow(item, times)
+      return answerRow(item, times, style)
     case 'unanswered':
       return unansweredRow(item, times)
     case 'test':
@@ -109,7 +115,7 @@ const byTime = (a: ItemRow, b: ItemRow): number => (b.time ?? -Infinity) - (a.ti
 
 export const rowsOf = (v: ItemsView): ItemRow[] =>
   KIND_ORDER.flatMap(kind => v.items.filter(item => item.kind === kind && !v.open.closed.includes(item.id)))
-    .map(item => rowOf(item, v.times))
+    .map(item => rowOf(item, v.times, v.style))
     .sort(byTime)
 
 export const FOLDED_ROWS = 10
@@ -128,7 +134,7 @@ export const foldRows = (rows: readonly ItemRow[], more: boolean, limit = FOLDED
 
 export const foldRow = (hidden: readonly ItemRow[]): FoldLine => ({ noun: 'fold', key: 'fold', count: hidden.length })
 
-const JUMP_TARGET: Record<Noun, string> = { answer: 'answer', card: "command's card", question: 'question', set: "test's first card" }
+const JUMP_TARGET: Record<Exclude<Noun, 'question'>, string> = { answer: 'answer', card: "command's card", set: "test's first card" }
 
 const dismissButton = (v: ItemsView, row: ItemRow): RenderElement => (
   <v.el.Button key={`open.dismiss.${row.key}`} plain label={row.ids.length > 1 ? `remove these ${row.ids.length} items from the band` : 'remove this item from the band'} onPress={() => v.act.dismiss(row)}>
@@ -172,7 +178,12 @@ const fixed = (v: ItemsView, key: string, child: RenderElement): RenderElement =
 
 const jumpKey = (line: BandLine): string => (line.noun === 'fold' ? 'open.more' : `open.jump.${line.key}`)
 
-const jumpLabel = (v: ItemsView, line: BandLine): string => (line.noun === 'fold' ? `${v.open.more ? 'hide' : 'show'} the ${line.count} older items` : `jump to the ${JUMP_TARGET[line.noun]} in the transcript`)
+export const REMIND_LABEL = 'put a reminder and the question again at the head of the prompt'
+
+const jumpLabel = (v: ItemsView, line: BandLine): string => {
+  if (line.noun === 'fold') return `${v.open.more ? 'hide' : 'show'} the ${line.count} older items`
+  return line.noun === 'question' ? REMIND_LABEL : `jump to the ${JUMP_TARGET[line.noun]} in the transcript`
+}
 
 const pressLine = (v: ItemsView, line: BandLine): void => (line.noun === 'fold' ? v.act.more() : v.act.jump(line))
 
@@ -180,11 +191,13 @@ export const DISMISS_CELLS = 3
 
 export const foldSegments = (v: ItemsView, fold: FoldLine): Segment[] => [{ text: `[ ${v.open.more ? '−' : '+'}${fold.count} older ]`, bold: true }]
 
+export const leadSegments = (style: Style, row: ItemRow): Segment[] => [{ text: `${row.glyph} `, bold: true, color: kindInk(style, row.kind) }]
+
 const leftSegments = (v: ItemsView, line: BandLine, timeCell: number): Segment[] => {
   if (line.noun === 'fold') return foldSegments(v, line)
-  const glyph: Segment = { text: `${line.glyph} `, bold: true, color: KIND_COLORS[line.kind] }
-  if (timeOf(v) === 'right') return [glyph, ...line.pieces]
-  return [glyph, timeSegment(v, line, `${timeLabel(v, line.time).padEnd(timeCell)} `), ...line.pieces]
+  const lead = leadSegments(v.style, line)
+  if (timeOf(v) === 'right') return [...lead, ...line.pieces]
+  return [...lead, timeSegment(v, line, `${timeLabel(v, line.time).padEnd(timeCell)} `), ...line.pieces]
 }
 
 const rightSegments = (v: ItemsView, line: BandLine): Segment[] =>
@@ -219,12 +232,14 @@ const partsCells = (parts: readonly Part[]): number => parts.reduce((sum, part) 
 
 const lineRoom = (v: ItemsView, trail: number): number => v.columns - ROW_INDENT - DISMISS_CELLS - 1 - trail
 
-export const hoverOf = (tint: string | undefined): { color: string | undefined; backgroundColor: string; dimColor: false; bold: false } => ({ color: tint, backgroundColor: 'text', dimColor: false, bold: false })
+type Hover = { color: string; backgroundColor: string; dimColor: false; bold: false } | { inverse: true; dimColor: false; bold: false }
 
-export type RowFace = { rowHover: { backgroundColor: string | undefined }; segments: (Segment & { hover: ReturnType<typeof hoverOf> })[] }
+export const hoverOf = (tint: string | undefined): Hover => (tint === undefined ? { inverse: true, dimColor: false, bold: false } : { color: tint, backgroundColor: 'text', dimColor: false, bold: false })
+
+export type RowFace = { rowHover: { backgroundColor: string } | undefined; segments: (Segment & { hover: Hover })[] }
 
 export const rowFace = (v: ItemsView, line: BandLine, timeCell: number, tint: string | undefined, trail = 0, timed = true): RowFace => ({
-  rowHover: { backgroundColor: tint },
+  rowHover: tint === undefined ? undefined : { backgroundColor: tint },
   segments: segmentsOf(v, line, timeCell, lineRoom(v, trail), timed).map(seg => ({ ...seg, hover: hoverOf(tint) })),
 })
 
@@ -249,7 +264,7 @@ const lineOf = (v: ItemsView, line: BandLine, timeCell: number, trail: readonly 
   const face = rowFace(v, line, timeCell, tint, partsCells(trail), trail.length === 0)
   const focused = v.focus === jumpKey(line)
   return (
-    <Box key={line.key} flexDirection="row" columnGap={1} hover={face.rowHover} {...(focused ? { backgroundColor: tint } : {})}>
+    <Box key={line.key} flexDirection="row" columnGap={1} {...(face.rowHover ? { hover: face.rowHover } : {})} {...(focused && tint !== undefined ? { backgroundColor: tint } : {})}>
       {fixed(v, 'dismiss', line.noun === 'fold' ? <Box width={DISMISS_CELLS} /> : dismissButton(v, line))}
       {lineButton(v, line, face)}
       {trail.map(part => fixed(v, part.key, part.el))}
@@ -303,6 +318,7 @@ export const foldLimit = (bandRows: number, formRows: FormRows): number => (form
 
 export const bandLines = (fold: FoldedRows): BandLine[] => (fold.hidden.length ? [...fold.drawn, foldRow(fold.hidden)] : fold.drawn)
 
+
 const itemsSection = (v: ItemsView): RenderElement | null => {
   const rows = rowsOf(v)
   const back = backPart(v)
@@ -333,13 +349,20 @@ export const ASK_LABEL = 'ask about this answer: puts a line about it at the hea
 
 export const answerPrompt = (question: string, summary: string): string => `About your answer to "${question}" (${summary}): `
 
-const ANSWER_LEAD = /^About your answer to "[^\n]*?" \([^\n]*?\): /
+const ANSWER_LEAD = /^(?:About your answer to "[^\n]*?" \([^\n]*?\): |Reminder: you have not answered this yet:\n\n[^\n]*?\?\?\n\n)/
+
+export const reminderPrompt = (question: string): string => `Reminder: you have not answered this yet:\n\n${question.replace(/[?？]+$/, '')}??\n\n`
 
 export const withoutLead = (draft: string): string => draft.replace(ANSWER_LEAD, '')
 
 const GUTTER_CELLS = 2
 
 export type AnswerMark = { el: ElementTable; style: Style; question: string; key: string; columns: number; ask: () => void }
+
+const markInk = (style: Style): { color: string } | { dimColor: true } => {
+  const ink = kindInk(style, 'answer')
+  return ink === undefined ? { dimColor: true } : { color: ink }
+}
 
 export const drawAnswerMark = (m: AnswerMark): RenderElement => (
   <m.el.Box key={m.key} flexDirection="column">
@@ -349,10 +372,10 @@ export const drawAnswerMark = (m: AnswerMark): RenderElement => (
     <m.el.Box key="mark" flexDirection="row">
       <m.el.Box key="gutter" width={GUTTER_CELLS} flexShrink={0}>
         <m.el.Button key={`${m.key}.ask`} plain label={ASK_LABEL} onPress={() => m.ask()}>
-          <m.el.Text bold color={inksOf(m.style).accent}>{ANSWER_GLYPH}</m.el.Text>
+          <m.el.Text bold color={kindInk(m.style, 'answer')}>{ANSWER_GLYPH}</m.el.Text>
         </m.el.Button>
       </m.el.Box>
-      <m.el.Text key="question" dimColor wrap="wrap">{`answer to: ${m.question}`}</m.el.Text>
+      <m.el.Text key="question" wrap="wrap" {...markInk(m.style)}>{`answer to: ${m.question}`}</m.el.Text>
     </m.el.Box>
   </m.el.Box>
 )

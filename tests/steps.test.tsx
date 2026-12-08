@@ -5,12 +5,15 @@ import { expect, mock, test } from 'claude-code/testing'
 import { HANDOFF_TOOL } from '../hooks/handoff'
 import type { Places } from '../hooks/places'
 import { headingColor, width } from '../hooks/render'
+import { RUN_PURPLE, paintPlaces } from '../hooks/cards'
+import { PRESET_NAMES } from '../hooks/presets'
 import { STEPS_SAMPLE, STEPS_TOOL, answerText, problemFill, problemLead, stepsResult, toolSteps } from '../hooks/steps'
 import type { StepsMarkerWidth, StepsProblem } from '../hooks/theme'
 import { PLACE_STYLES, STEPS_MARKER_WIDTHS, STEPS_PROBLEMS, STEPS_TITLES, resolveStyle } from '../hooks/theme'
 import { labelled } from './buttons'
 import { recordCopies, recordToasts } from './clipboard-env'
 import { DEFAULTS } from './manifest-defaults'
+import { openTests } from '../hooks/open-items'
 
 const SAMPLE = STEPS_SAMPLE
 
@@ -117,7 +120,7 @@ const stepsRow = (input: unknown, surface: 'terminal' | 'desktop', columns = 110
 const PLACE_NAMES = ['Shell #2', 'Session #2', 'Shell #3', 'this session']
 
 for (const placeStyle of PLACE_STYLES) {
-  test(`placeStyle ${placeStyle} draws every place in a color of its own, the + of an opening step in that color`, { options: { placeStyle } }, async $ => {
+  test(`placeStyle ${placeStyle} draws every place in a color of its own; the + of an opening step takes its card's colour: an Open card the code flag colour, a terminal step the terminal colour`, { options: { placeStyle } }, async $ => {
     const ui = await $.ui.mount(stepsRow(SAMPLE, 'terminal') as never)
     const padded = placeStyle === 'chip' || placeStyle === 'tint'
     const nodes = await Promise.all(PLACE_NAMES.map(name => ui.findAll({ type: 'Text', text: new RegExp(padded ? `^ ${name} $` : `^${name}$`) })))
@@ -131,9 +134,8 @@ for (const placeStyle of PLACE_STYLES) {
       if (placeStyle === 'text') expect([node.props.bold, node.props.backgroundColor]).toEqual([true, undefined])
     }
     const pluses = await ui.findAll({ type: 'Text', text: /^\+$/ })
-    expect(pluses.map(node => node.props.color)).toEqual(
-      ['Shell #2', 'Session #2', 'Shell #3'].map(name => (placeStyle === 'chip' ? nodes[PLACE_NAMES.indexOf(name)]![0]!.props.backgroundColor : nodes[PLACE_NAMES.indexOf(name)]![0]!.props.color)),
-    )
+    const t = resolveStyle(DEFAULTS).theme
+    expect(pluses.map(node => node.props.color)).toEqual([t.codeFlag, headingColor(t, 1), t.codeFlag])
     await ui.unmount()
   })
 }
@@ -208,7 +210,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount(stepsRow(SAMPLE, surface) as never)
     const boxes = await ui.findAll({ type: 'Box' })
     expect(boxes.some(box => box.props.paddingLeft === 2)).toBe(true)
-    expect(boxes.filter(box => box.props.width === 80 - '2.1'.length - 2 && box.props.borderStyle === 'round')).toHaveLength(7)
+    expect(boxes.filter(box => box.props.width === 80 - '2.1'.length - 2 && (box.props.borderStyle === 'round' || box.props.borderStyle === 'bold'))).toHaveLength(7)
     await ui.unmount()
   })
 
@@ -325,7 +327,7 @@ for (const problem of STEPS_PROBLEMS) {
       const ui = await $.ui.mount(stepsRow(SAMPLE, 'terminal') as never)
       const [before, after] = COLUMN[problem][cells]
       const problems = async () => (await Promise.all([0, 1, 2, 3, 4, 5, 6].map(i => ui.find({ key: `st-1.problem${i}` })))).filter(Boolean).length
-      const cards = async () => (await ui.findAll({ type: 'Box' })).filter(box => box.props.borderStyle === 'round').map(box => box.props.width)
+      const cards = async () => (await ui.findAll({ type: 'Box' })).filter(box => box.props.borderStyle === 'round' || box.props.borderStyle === 'bold').map(box => box.props.width)
       expect(await cards()).toEqual(Array(7).fill(80 - before - 2))
       expect(width((await ui.find({ key: 'st-1.status0' }))?.text ?? '')).toBe(cells === 'three' ? 3 : cells === 'two' ? 2 : 1)
       expect(await problems()).toBe(problem === 'onFail' ? 0 : 7)
@@ -354,3 +356,29 @@ for (const title of STEPS_TITLES) {
     await ui.unmount()
   })
 }
+
+test("a place never takes a kind's colour: not the question, terminal, test, check, removed, accent, AskUserQuestion, agent or bg-run colour; a theme that leaves none fails loudly", () => {
+  const places = Array.from({ length: 12 }, (_, n) => ({ kind: 'do' as const, text: 'go', where: `Shell #${n + 1}`, lines: [] }))
+  for (const theme of PRESET_NAMES) {
+    const style = resolveStyle({ ...DEFAULTS, theme })
+    const t = style.theme
+    const kinds = [t.accent ?? t.link, t.emphasis, headingColor(t, 1), headingColor(t, 2), t.diffAdded, t.diffRemoved, t.ask, t.agent, t.codeFlag, RUN_PURPLE].filter((c): c is string => c !== undefined).map(c => c.toLowerCase())
+    const paint = paintPlaces(style, places, [])
+    for (const e of places) expect([theme, kinds.includes(String(paint(e.where)).toLowerCase())]).toEqual([theme, false])
+  }
+  expect(() => resolveStyle({ ...DEFAULTS, theme: 'mono', emphasisColor: '#123456', codeStringColor: '#123456', pathColor: '#123456' })).toThrow('a theme must leave at least one place colour that no kind uses: set one of codeStringColor, pathColor')
+})
+
+test('a do step that opens a place takes no note or warning in a new call, but a stored call holding one still draws its Open card and its set still waits in the band', async $ => {
+  const set = { title: 'Test #9: stored', label: '9.', steps: [{ kind: 'do', text: 'Open a new terminal tab', where: 'Shell #4', opens: { name: 'Shell #4', is: 'terminal' }, note: 'for the logs' }, { kind: 'tell', text: 'Seen it?', where: 'here' }] }
+  const refused = toolSteps(set, NONE)
+  expect(refused.ok).toBe(false)
+  expect(JSON.stringify(refused)).toContain('opens a place, so it draws as an Open card of one row')
+  expect(toolSteps(set, 'drawn').ok).toBe(true)
+  const ui = await $.ui.mount(stepsRow(set, 'terminal') as never)
+  expect(await ui.find({ type: 'Text', text: /^Open {2}$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /for the logs/ })).toBeUndefined()
+  await ui.unmount()
+  const messages: SessionMessage[] = [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 's9', tool: STEPS_TOOL, input: set }] }]
+  expect(openTests(messages, STEPS_TOOL, []).map(item => item.id)).toEqual(['s9'])
+})

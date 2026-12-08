@@ -7,6 +7,7 @@ import { doubled, oneOf } from './places'
 import type { PresetName } from './presets'
 import { PRESET_BACKGROUNDS, PRESET_NAMES, PRESETS } from './presets'
 import { MARK_LOOKS, width } from './render'
+import { placePalette } from './cards'
 import type { Shape, Terminal } from './rtl'
 import { TERMINALS } from './rtl'
 import type { Runner } from './shell'
@@ -100,7 +101,7 @@ export const TOKENS = [
   'turnDuration', 'replyBullet', 'heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6', 'diffBackground', 'createdBackground', 'ask', 'agent', 'session',
 ] as const
 
-export type Theme = Partial<Record<(typeof TOKENS)[number], string>>
+export type Theme = Partial<Record<(typeof TOKENS)[number], string>> & { brand?: 'claude' }
 
 export type Clock = 'off' | '24h' | '12h'
 
@@ -114,6 +115,7 @@ export type Tint = typeof TINTS[number]
 
 export type Style = {
   theme: Theme
+  placeColors: readonly string[]
   background?: string
   headingStyle: 'bold' | 'underline' | 'uppercase' | 'banner'
   tableStyle: 'box' | 'rules' | 'grid' | 'minimal'
@@ -391,6 +393,14 @@ const handoffRun = (options: PluginOptions): HandoffRun => {
   return { runners, ...looks }
 }
 
+const placeColors = (theme: Theme): readonly string[] => {
+  const palette = placePalette(theme)
+  if (palette.offered.length && !palette.colors.length) {
+    fail(`a theme must leave at least one place colour that no kind uses: set one of ${palette.tokens.map(token => `${token}Color`).join(', ')} to a colour of its own`, palette.offered)
+  }
+  return palette.colors
+}
+
 export const resolveStyle = (options: PluginOptions): Style => {
   const handoffLayout = choice(options, 'handoffLayout', HANDOFF_LAYOUTS)
   const preset = (PRESET_NAMES as string[]).includes(String(options.theme)) ? (String(options.theme) as PresetName) : 'catppuccin-mocha'
@@ -405,8 +415,10 @@ export const resolveStyle = (options: PluginOptions): Style => {
   const replyLines = foldLines(options, 'replyFold')
   const replyTail = tailLines(options)
 
+  const theme: Theme = { ...base, ...fromFields }
   return {
-    theme: { ...base, ...fromFields },
+    theme,
+    placeColors: placeColors(theme),
     ...(PRESET_BACKGROUNDS[preset] ? { background: PRESET_BACKGROUNDS[preset] } : {}),
     headingStyle: pick(options.headingStyle, ['bold', 'underline', 'uppercase', 'banner'] as const, 'banner'),
     tableStyle: pick(options.tableStyle, ['box', 'rules', 'grid', 'minimal'] as const, 'box'),

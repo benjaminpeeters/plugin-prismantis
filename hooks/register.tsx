@@ -14,11 +14,11 @@ import { DIFF_PALETTES, DIFFS_TEXT, paletteOptions } from './diff-palettes'
 import { COMPACT_STEPS, NOTHING_TO_COMPACT, RESUME_PROMPT, keptLine, keptMessages, pinnedOutside, withGuidance } from './compaction'
 import { drawDraft, isDraftLang } from './draft'
 import type { AskButton, DetailsFold, FillButton, RunButton, RunTarget, SlashCommand } from './cards'
-import { accentOf, cardGlyph } from './cards'
+import { RUN_PURPLE, accentOf, cardGlyph } from './cards'
 import type { Handoff, HandoffCard } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
 import type { BackgroundShellRun, MarkedFace, ShellAction, ShellButton, ShellTools } from './runs'
-import { drawLiveRun, heldText, heldTool, moveButtons, moveFace } from './runs'
+import { RUN_CLOSE_TEXT, drawLiveRun, heldText, heldTool, liveChrome, liveRunLines, moveButtons, moveFace } from './runs'
 import type { Afterwards, Launcher, PanePlan, TerminalRunner } from './shell'
 import { DETACHERS, LAUNCHER_NAMES, NO_DETACHER, NO_PARTIAL, LIST_ARGV, MACOS_LAUNCHER, backgroundArgv, customArgv, gotoArgv, isIdleShell, paneArgv, paneIdOf, panePlan, pathDirs, psArgv, reuseLine, posixShell, runFiles, runScript, runsDir, sendTextArgv, statusEnds, tabArgv, terminalArgv, windowArgv, withPiece, withRest } from './shell'
 import type { Opening, PlaceKind, Places } from './places'
@@ -29,8 +29,8 @@ import type { TrialFeature, TrialShown, TrialSpec, TrialView } from './trials'
 import { CLOSE, LAST, NOTE_WORD, NOTHING_TO_CLOSE, NO_BAND, TRIAL_SHAPE, TRIAL_STATE, afterLead, bandRun, checkedTrials, checkInRun, checkSummary, closeBand, closedNote, deliverInRun, keptNotes, lastRun, legendInRun, markInRun, moveInRun, noteInRun, noteProblem, selectInRun, noTrial, noteLead, noteReply, pickInRun, pickNotes, readHead, readNote, readPicks, readTrialArgs, reopenRun, startRun, tabInRun, trialHead, trialList } from './trials'
 import type { BandActions, BandCommand, BandPress, BandView } from './trial-band'
 import { BAND_KEYS, bandKey, drawTrialForm, missingTrial, stepRing } from './trial-band'
-import type { FormRows, ItemActs, ItemRow } from './open-band'
-import { HEAD_ONLY_ROWS, answerPrompt, drawAnswerMark, drawOpenBand, withoutLead } from './open-band'
+import type { FormRows, ItemActs, ItemRow, ItemsView } from './open-band'
+import { FOLDED_ROWS, HEAD_ONLY_ROWS, answerPrompt, drawAnswerMark, drawOpenBand, reminderPrompt, withoutLead } from './open-band'
 import type { Done, ItemStamp } from './open-items'
 import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, ITEM_AT_ROW, NOTHING_FOUND, NO_MARKS, NO_QUESTION_WAITING, OPEN_SHAPE, RESOLVE_RESULT, RESOLVE_TOOL, RESOLVE_TOOL_SPEC, allWaiting, answersFrom, broughtBack, closedIds, matchedItems, openTests, questionNote, questionsIn, stampsFrom, timesOfItems, toggledMore, toolAnswer, unansweredKey, toolResolve, unknownItem, commandItems, isHandled, withAsked, withClosedAll, withCopied, withDismissed, withRetired } from './open-items'
 import { NO_FLOW, closeWindow, continuesAt, endStep, markFlow, isStep, nextMarkOnly, openWindow, stepTexts, toolInWindow, withFlow } from './turns'
@@ -356,10 +356,6 @@ const startBackground = async ($: EngineInterface, style: Style, mark: string, b
 const RUN_PANE = 'prismantis-run'
 
 const closeRunPane = ($: EngineInterface) => $.ui.close({ id: RUN_PANE }).catch((err: unknown) => $.ui.toast(`Could not close the run pane: ${reasonOf(err)}`))
-
-const BAND_LINES = 10
-
-const RUN_CHROME = 4
 
 const launcherOf = async ($: EngineInterface): Promise<Launcher> => {
   if (await $.fs.exists(MACOS_LAUNCHER)) return { kind: 'macos' }
@@ -926,12 +922,10 @@ const foldsResult = (style: Style, tool: string, failed: boolean): boolean => st
 
 const foldsError = (style: Style, tool: string): boolean => (tool === 'Edit' || tool === 'Write') && style.editErrors === 'folded' && style.toolOutput !== 'quiet' && rowToggles(style)
 
-const PLACE_PURPLE = '#b48ead'
-
 const placeFace = ({ Text }: ReturnType<EngineInterface['ui']['resolve']>, style: Style, { text, mark }: MarkedFace): RenderElement => {
   switch (mark) {
     case 'purple':
-      return <Text key="face" color={PLACE_PURPLE} bold>{text}</Text>
+      return <Text key="face" color={RUN_PURPLE} bold>{text}</Text>
     case 'chip':
       return <Text key="face" inverse>{text}</Text>
     case 'bold':
@@ -1084,11 +1078,14 @@ const notesFoldsOf = async ($: EngineInterface): Promise<Folds> => {
 
 const trialsOf = ($: EngineInterface): TrialFeature[] => TRIAL_SPECS.map(spec => ({ ...spec, draw: (view: TrialView) => drawTrialContent($, spec.name, view) }))
 
-const runBand = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, maxRows: number): Promise<RenderElement | null> => {
-  const run = latestIn(await read($, shellRuns), 'band')
-  if (run === undefined) return null
-  return drawLiveRun(el, style, run, await $.clock.now(), Math.max(1, Math.min(BAND_LINES, maxRows - RUN_CHROME)), 'band', moveButtons(style, cardButtons($, el, style).shell, run, 'band', 'band'))
-}
+const closeRun = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, run: BackgroundShellRun): RenderElement => (
+  <el.Button key="band.close" plain label="take the run out of the band, back to its card" onPress={() => pressShell($, style, { kind: 'move', id: run.id, to: 'card' })}>
+    <el.Text dimColor>{RUN_CLOSE_TEXT}</el.Text>
+  </el.Button>
+)
+
+const runBand = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, run: BackgroundShellRun): Promise<RenderElement> =>
+  drawLiveRun(el, style, run, await $.clock.now(), liveRunLines(style, run), 'band', [...moveButtons(style, cardButtons($, el, style).shell, run, 'band', 'band'), closeRun($, el, style, run)])
 
 const drawTrial = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, shown: TrialShown<TrialFeature>, columns: number): Promise<RenderElement> => {
   const kept = (await read($, trialPicks))[String(shown.run)]
@@ -1243,7 +1240,7 @@ const trialView = async ($: EngineInterface, shown: Shown, feature: TrialFeature
 type BandShown = Shown & { fullscreen: boolean | undefined; working: boolean }
 
 const jumpTo = async ($: EngineInterface, row: ItemRow, fullscreen: boolean | undefined): Promise<void> => {
-  if (row.target === undefined) return $.ui.toast('Claude did not mark an answer to this question: ask it again, or dismiss it with ×')
+  if (row.noun === 'question') return leadPrompt($, reminderPrompt(row.label))
   if (fullscreen === false) return $.ui.toast(`Jump to the ${row.noun}: fullscreen only, as the transcript scrolls only in the fullscreen layout`)
   await scrollTo($, row.target, `the ${row.noun}`)
 }
@@ -1291,9 +1288,7 @@ const readStamps = async ($: EngineInterface): Promise<Record<string, number>> =
   return stampsFrom(rows)
 }
 
-const doneMarks = async ($: EngineInterface): Promise<Done> => ({ runs: await read($, handoffRuns), statuses: await read($, stepsStatus) })
-
-const cardTools = (style: Style) => ({ ...(style.handoff ? { handoff: HANDOFF_TOOL } : {}), ...(style.steps ? { steps: STEPS_TOOL } : {}) })
+const doneMarks = async ($: EngineInterface): Promise<Done> => ({ runs: await read($, handoffRuns), shell: await read($, shellRuns) })
 
 const findOpen = async ($: EngineInterface, style: Style): Promise<void> => {
   const messages = await $.session.messages()
@@ -1301,7 +1296,7 @@ const findOpen = async ($: EngineInterface, style: Style): Promise<void> => {
   const found: OpenFound = {
     ...asked,
     tests: style.steps ? openTests(messages, STEPS_TOOL, TRIAL_SPECS.map(t => ({ name: t.name, title: t.title }))) : [],
-    commands: allWaiting(messages, cardTools(style)).flatMap(commandItems),
+    commands: style.handoff ? allWaiting(messages, HANDOFF_TOOL).flatMap(commandItems) : [],
     stamps: await readStamps($),
   }
   await update($, openFound, () => found)
@@ -1338,7 +1333,9 @@ const trialForm = async ($: EngineInterface, shown: Shown, run: TrialRun | undef
   return drawTrialForm(await trialView($, shown, feature, run))
 }
 
-const promptBand = async ($: EngineInterface, shown: BandShown): Promise<RenderElement | null> => {
+type OpenBand = { view: ItemsView; form: RenderElement | null }
+
+const openBand = async ($: EngineInterface, shown: BandShown): Promise<OpenBand> => {
   const { run, feature } = await bandOf($)
   const form = await trialForm($, shown, run, feature)
   const formRows: FormRows = form === null ? 0 : run?.view.inPane ? HEAD_ONLY_ROWS : 'unknown'
@@ -1349,7 +1346,7 @@ const promptBand = async ($: EngineInterface, shown: BandShown): Promise<RenderE
   const items = await openItemsOf($, found, shown.working)
   const open = { closed: closedIds(marks), undo: marks.undo, more: marks.more }
   const act = openActs($, shown.fullscreen)
-  return drawOpenBand({ el: shown.el, style: shown.style, items, times: timesOfItems(items, found.stamps), clock: bandClock(shown.style, now), now, open, formRows, columns: shown.columns, rows: shown.rows, act, focus: focus?.site === 'band' ? focus.key : null }, form)
+  return { view: { el: shown.el, style: shown.style, items, times: timesOfItems(items, found.stamps), clock: bandClock(shown.style, now), now, open, formRows, columns: shown.columns, rows: shown.rows, act, focus: focus?.site === 'band' ? focus.key : null }, form }
 }
 
 const trialPane = async ($: EngineInterface, shown: Shown): Promise<RenderElement> => {
@@ -2192,8 +2189,10 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.plugin !== 'prismantis' || e.props.hasSurvey) return next(e)
     const el = $.ui.resolve(e)
-    const run = await runBand($, el, style, e.props.maxRows)
-    const open = await promptBand($, { el, style, site: 'band', columns: e.props.bodyColumns, rows: e.props.maxRows, fullscreen: e.viewport?.isFullscreen, working: e.props.isWorking })
+    const live = latestIn(await read($, shellRuns), 'band')
+    const band = await openBand($, { el, style, site: 'band', columns: e.props.bodyColumns, rows: e.props.maxRows, fullscreen: e.viewport?.isFullscreen, working: e.props.isWorking })
+    const run = live === undefined ? null : await runBand($, el, style, live)
+    const open = drawOpenBand({ ...band.view, rows: live === undefined ? e.props.maxRows : FOLDED_ROWS + 1 }, band.form)
     const drawn = [
       ...(run === null ? [] : [<el.Box key="band.run" flexDirection="column">{run}</el.Box>]),
       ...(open === null ? [] : [<el.Box key="band.open" flexDirection="column">{open}</el.Box>]),
@@ -2206,7 +2205,7 @@ export const register: Register = (on, options) => {
     const el = $.ui.resolve(e)
     const run = latestIn(await read($, shellRuns), 'pane')
     if (run === undefined) return <el.Text dimColor>No background run here now.</el.Text>
-    return drawLiveRun(el, style, run, await $.clock.now(), Math.max(1, e.props.scroll.bodyRows - RUN_CHROME), 'pane', moveButtons(style, cardButtons($, el, style).shell, run, 'pane', 'pane'))
+    return drawLiveRun(el, style, run, await $.clock.now(), Math.max(1, e.props.scroll.bodyRows - liveChrome(style)), 'pane', moveButtons(style, cardButtons($, el, style).shell, run, 'pane', 'pane'))
   })
 
   on('ui.render', { component: 'Pane', requestId: TRIAL_PANE }, async ($, e) => trialPane($, { el: $.ui.resolve(e), style, site: 'pane', columns: e.props.bodyColumns, rows: e.props.scroll.bodyRows }))

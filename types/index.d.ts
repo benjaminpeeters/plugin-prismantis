@@ -54,9 +54,9 @@ export type AnswerItem = { kind: 'answer'; id: string; question: string; summary
 
 export type UnansweredItem = { kind: 'unanswered'; id: string; question: string }
 
-export type CommandShell = 'claude' | 'terminal' | 'type'
+export type CommandShell = 'claude' | 'terminal'
 
-export type CommandItem = { kind: 'command'; id: string; shell: CommandShell; command: string; target: string; copyKey: string; allKey: string | undefined; runKey: string; statusKey: string | undefined }
+export type CommandItem = { kind: 'command'; id: string; shell: CommandShell; command: string; target: string; copyKey: string; allKey: string | undefined; runKey: string }
 
 export type TestItem = { kind: 'test'; id: string; name: string; label: string | undefined; title: string | undefined; target: string }
 

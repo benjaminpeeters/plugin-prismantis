@@ -117,7 +117,7 @@ test('every preset defines every token with a valid color', async () => {
   for (const [name, theme] of Object.entries(PRESETS)) {
     if (name === 'mono') continue
     expect(Object.keys(theme).sort()).toEqual([...tokens].sort())
-    for (const value of Object.values(theme)) expect(/^#[0-9a-f]{6}$/.test(value as string)).toBe(true)
+    for (const [token, value] of Object.entries(theme)) expect([token, token === 'brand' ? value === 'claude' : /^#[0-9a-f]{6}$/.test(value as string)]).toEqual([token, true])
   }
 })
 

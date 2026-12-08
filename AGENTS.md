@@ -80,6 +80,8 @@ A look is chosen in a real session, on the real case, never from a text mockup o
 
 A fix that changes what is drawn is a look choice whenever more than one layout could fix it: alignment, spacing, placement, wrapping, what moves where. It goes through a trial like any other look and is never settled in code. This binds whoever writes a brief as much as the agent that carries it out: a brief never says "pick the one that ..." for anything drawn. An agent that meets such a choice builds the trial instead of choosing, and says so in its report.
 
+When the user sends a trial back without a pick, the next round builds exactly what their comment asks for, in their words, and keeps every option they did not reject. A brief adds no example designs of its own in place of the user's, and drops no option the user did not name: a pick removes a variable, a rejection removes an option, nothing else removes either.
+
 Build the choice as a trial command:
 
 - `/prismantis try <feature> <variable><n> [<variable><n> ...]`, e.g. `/prismantis try tables tableEdge2 tableHeader3`. Each open variable is named after the option it decides, letters only, and each of its options gets a number.

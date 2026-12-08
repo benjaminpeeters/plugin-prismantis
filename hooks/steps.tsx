@@ -2,10 +2,10 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { Verdict } from '../types'
 import type { CardEntry, CardTools, Line, Painted } from './cards'
-import { BADGE, FRAME, GAPS, accentOf, badgeWidthOf, cardGlyph, drawEntry, paintPlaces, placeLabel, textRoom } from './cards'
+import { BADGE, FRAME, GAPS, accentOf, badgeWidthOf, cardGlyph, drawEntry, drawFramed, drawPlace, entryFrame, isOpenEntry, kindInk, paintPlaces, placeLabel, textRoom } from './cards'
 import type { CardKind, Opened, Opening, Places, TerminalWhere, Where } from './places'
 import { CARD_KINDS, HERE, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf, withEntry } from './places'
-import { headingColor, inkOn, softBand, tap, width } from './render'
+import { inkOn, softBand, tap, width } from './render'
 import { entryRuns } from './runs'
 import type { StepsMarkerWidth, Style } from './theme'
 
@@ -116,7 +116,7 @@ const stepFrom = (raw: Record<string, unknown>, p: StepParts): Step => {
   }
 }
 
-const stepOf = (raw: unknown, i: number, opened: Opened): Read => {
+const stepOf = (raw: unknown, i: number, opened: Opened, drawn: boolean): Read => {
   const at = `steps[${i}]`
   if (!isObject(raw)) return { ok: false, where: undefined, problems: [`${at} is not an object`] }
   const kind = isKind(raw.kind) ? raw.kind : undefined
@@ -131,11 +131,17 @@ const stepOf = (raw: unknown, i: number, opened: Opened): Read => {
     ...(kind !== undefined && place.where !== undefined ? placeProblems(at, kind, place.where, opening.opening, opened) : []),
     ...opening.problems,
     ...answers.problems,
+    ...(drawn ? [] : openCardProblems(at, kind, raw, opening.opening)),
   ]
   noteOpening(opened, opening.opening)
   if (problems.length || kind === undefined || text === undefined || place.where === undefined) return { ok: false, where: place.where, problems }
   return { ok: true, where: place.where, step: stepFrom(raw, { at, kind, text, where: place.where, opening: opening.opening, answers: answers.answers }) }
 }
+
+const openCardProblems = (at: string, kind: CardKind | undefined, raw: Record<string, unknown>, opening: Opening | undefined): string[] =>
+  kind === 'do' && opening !== undefined && (raw.note !== undefined || raw.warning !== undefined)
+    ? [`${at} opens a place, so it draws as an Open card of one row with no room for a note or a warning: drop them, or say it in the step's text`]
+    : []
 
 const orderProblems = (raw: readonly unknown[]): string[] => {
   const kinds = raw.map(step => (isObject(step) && isKind(step.kind) ? step.kind : undefined))
@@ -151,7 +157,7 @@ export const toolSteps = (input: unknown, earlier: Places | 'drawn'): Steps => {
   const title = trimmed(input.title)
   const label = trimmed(input.label)
   const opened = openedFrom(earlier)
-  const read = raw.map((step, i) => stepOf(step, i, opened))
+  const read = raw.map((step, i) => stepOf(step, i, opened, earlier === 'drawn'))
   const steps = read.flatMap(r => (r.ok ? [r.step] : []))
   const problems = [
     ...oneLine('set', 'title', input.title, SHORT_LINE),
@@ -200,7 +206,7 @@ export const stepsResult = (set: StepSet): string => {
   ].join('')
 }
 
-export const stepCard = (step: Step): CardEntry => {
+const stepCard = (step: Step): CardEntry => {
   const lines: Line[] = [...(step.note ? [{ kind: 'why' as const, text: step.note }] : []), ...(step.warning ? [{ kind: 'warning' as const, text: step.warning }] : [])]
   const base = { kind: step.kind, text: step.text, where: step.where, lines }
   if (step.kind === 'tell') return { ...base, ...(step.answers ? { answers: step.answers } : {}) }
@@ -208,7 +214,7 @@ export const stepCard = (step: Step): CardEntry => {
 }
 
 const drawTitle = ({ Box, Text }: ElementTable, style: Style, title: string, span: number): RenderElement => {
-  const color = headingColor(style.theme, 2)
+  const color = kindInk(style, 'test')
   switch (style.stepsTitle) {
     case 'strip': {
       const ink = inkOn(color)
@@ -263,13 +269,15 @@ const problemFace = ({ Text }: ElementTable, style: Style): RenderElement => <Te
 
 const OPENED = '+'
 
-const markColumn = (style: Style, numbers: readonly string[], opens: boolean, failing: boolean): number => {
+const marksWidth = (style: Style, opens: boolean, failing: boolean): number => {
   const status = width(markText(style, STATUS_GLYPH.none))
   const problem = width(markText(style, PROBLEM_GLYPH))
   const opened = opens ? width(OPENED) : 0
   const row = { beside: status + problem + opened, under: Math.max(status + opened, problem), corner: status + opened, onFail: status + (failing ? problem : 0) + opened }
-  return Math.max(...numbers.map(width), row[style.stepsProblem])
+  return row[style.stepsProblem]
 }
+
+const gutterOf = (style: Style, numbers: readonly string[], opens: boolean, failing: boolean): number => Math.max(...numbers.map(width), marksWidth(style, opens, failing))
 
 type StepDrawing = { el: ElementTable; style: Style; set: StepSet; tools: StepTools; key: string; paint: Painted; cell: number }
 
@@ -281,23 +289,29 @@ const problemButton = (d: StepDrawing, i: number): RenderElement => d.tools.prob
 
 const problemBeside = (style: Style, status: Verdict | undefined): boolean => style.stepsProblem === 'beside' || (style.stepsProblem === 'onFail' && status === 'failed')
 
-const numberColumn = (d: StepDrawing, e: CardEntry, i: number): RenderElement => {
+const marksRow = (d: StepDrawing, e: CardEntry, i: number): RenderElement => {
   const { Box, Text } = d.el
   const mark = statusKey(d.tools.scope, d.key, i)
   const status = d.tools.statuses[mark]
-  const opened = e.opens === undefined ? null : <Text key="opened" bold color={d.paint(e.opens.name)}>{OPENED}</Text>
+  const opened = e.opens === undefined ? null : <Text key="opened" bold color={entryFrame(d.style, e).ink}>{OPENED}</Text>
   return (
-    <Box key="number" width={d.cell} flexShrink={0} flexDirection="column" paddingTop={1}>
-      <Text key="n" bold wrap="truncate" color={accentOf(d.style)}>{stepNumber(d.set, i)}</Text>
-      <Box key="s" flexDirection="row">
-        {d.tools.status(mark, `${d.key}.status${i}`, statusFace(d.el, d.style, status), problemOf(d.set, i))}
-        {problemBeside(d.style, status) ? problemButton(d, i) : null}
-        {opened}
-      </Box>
-      {d.style.stepsProblem === 'under' ? <Box key="p" flexDirection="row">{problemButton(d, i)}</Box> : null}
+    <Box key="s" flexDirection="row" flexShrink={0}>
+      {d.tools.status(mark, `${d.key}.status${i}`, statusFace(d.el, d.style, status), problemOf(d.set, i))}
+      {problemBeside(d.style, status) ? problemButton(d, i) : null}
+      {opened}
     </Box>
   )
 }
+
+const numberText = (d: StepDrawing, i: number): RenderElement => <d.el.Text key="n" bold wrap="truncate" color={accentOf(d.style)}>{stepNumber(d.set, i)}</d.el.Text>
+
+const numberColumn = (d: StepDrawing, e: CardEntry, i: number): RenderElement => (
+  <d.el.Box key="number" width={d.cell} flexShrink={0} flexDirection="column" paddingTop={1}>
+    {numberText(d, i)}
+    {marksRow(d, e, i)}
+    {d.style.stepsProblem === 'under' ? <d.el.Box key="p" flexDirection="row">{problemButton(d, i)}</d.el.Box> : null}
+  </d.el.Box>
+)
 
 const CORNER_SLOT = width(cardGlyph(PROBLEM_GLYPH))
 
@@ -325,16 +339,40 @@ const cornerSlot = (d: StepDrawing, i: number): RenderElement => {
   )
 }
 
-const cardBody = (d: StepDrawing, entry: RenderElement, i: number, bodyWidth: number): RenderElement => {
-  const { Box } = d.el
-  const frame = { width: bodyWidth, borderStyle: 'round', borderColor: d.style.theme.codeComment, paddingX: 1 } as const
-  if (d.style.stepsProblem !== 'corner') return <Box {...frame} flexDirection="column">{entry}</Box>
-  return (
-    <Box {...frame} flexDirection="row">
-      <Box key="entry" flexGrow={1} flexShrink={1} flexDirection="column">{entry}</Box>
-      {cornerSlot(d, i)}
+const OPEN_BADGE = 'Open'
+
+const openLine = (d: StepDrawing, e: CardEntry & { opens: Opening }, i: number, bodyWidth: number): RenderElement => {
+  const { Box, Text } = d.el
+  const frame = entryFrame(d.style, e)
+  const row = (
+    <Box key="row" flexDirection="row">
+      <Box key="badge" flexShrink={0}><Text bold color={frame.ink}>{`${OPEN_BADGE}  `}</Text></Box>
+      <Box key="text" flexGrow={1} flexShrink={1}>
+        <Text wrap="wrap">
+          <Text key="t">{`${e.text}: `}</Text>
+          {drawPlace(d.el, d.style, d.paint(e.opens.name), placeLabel(e.opens.name), 'place')}
+        </Text>
+      </Box>
+      {d.style.stepsProblem === 'corner' ? <Box key="corner" flexShrink={0}>{cornerSlot(d, i)}</Box> : null}
     </Box>
   )
+  return drawFramed(d.el, frame, bodyWidth, row, `${d.key}.open${i}`)
+}
+
+const cardBody = (d: StepDrawing, e: CardEntry, entry: RenderElement, i: number, bodyWidth: number): RenderElement => {
+  const { Box } = d.el
+  if (isOpenEntry(e)) return openLine(d, e, i, bodyWidth)
+  const frame = entryFrame(d.style, e)
+  const body =
+    d.style.stepsProblem !== 'corner' ? (
+      <Box key="body" flexDirection="column">{entry}</Box>
+    ) : (
+      <Box key="body" flexDirection="row">
+        <Box key="entry" flexGrow={1} flexShrink={1} flexDirection="column">{entry}</Box>
+        {cornerSlot(d, i)}
+      </Box>
+    )
+  return drawFramed(d.el, frame, bodyWidth, body, `${d.key}.frame${i}`)
 }
 
 export const drawSteps = (el: ElementTable, style: Style, set: StepSet, tools: StepTools, key: string, span: number): RenderElement => {
@@ -342,7 +380,7 @@ export const drawSteps = (el: ElementTable, style: Style, set: StepSet, tools: S
   const cards = set.steps.map(stepCard)
   const paint = paintPlaces(style, cards, tools.places)
   const failing = set.steps.some((_, i) => tools.statuses[statusKey(tools.scope, key, i)] === 'failed')
-  const cell = markColumn(style, set.steps.map((_, i) => stepNumber(set, i)), cards.some(e => e.opens), failing)
+  const cell = gutterOf(style, set.steps.map((_, i) => stepNumber(set, i)), cards.some(e => e.opens), failing)
   const d: StepDrawing = { el, style, set, tools, key, paint, cell }
   const beside = cell + GAPS
   const corner = style.stepsProblem === 'corner' ? CORNER_SLOT : 0
@@ -354,7 +392,7 @@ export const drawSteps = (el: ElementTable, style: Style, set: StepSet, tools: S
     return (
       <Box key={`c${i}`} flexDirection="row" columnGap={GAPS}>
         {numberColumn(d, e, i)}
-        {cardBody(d, entry, i, span - beside)}
+        {cardBody(d, e, entry, i, span - beside)}
       </Box>
     )
   }

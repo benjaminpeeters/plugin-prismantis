@@ -4,6 +4,7 @@ import { expect, test } from 'claude-code/testing'
 import { HANDOFF_TOOL } from '../hooks/handoff'
 import { ANSWER_TOOL, NOTHING_DONE, NO_MARKS, allWaiting, answersFrom, broughtBack, closedIds, isSetDone, matchedItems, openTests, questionNote, questionsIn, setName, toolAnswer, toolResolve, unknownItem, waitingCommands, withAsked, withCopied, withDismissed, withRetired } from '../hooks/open-items'
 import { STEPS_TOOL } from '../hooks/steps'
+import type { ShellRun } from '../types'
 
 const prompt = (text: string): SessionMessage => ({ role: 'user', text, toolUses: [] })
 const results = (id: string, isError = false): SessionMessage => ({ role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: id, text: 'ok', isError }] })
@@ -19,15 +20,18 @@ test('the answer tool takes a question and a one-line summary of at most 60 char
   expect(toolAnswer({ ...answer('q?', 'a'), extra: 1 })).toEqual({ ok: false, problems: ['extra is not a field (use question, summary)'] })
 })
 
-test('only a question the user ends with two or more question marks is tracked, shown with one', () => {
+test('only a paragraph the user ends with two or more question marks is tracked, the whole paragraph, each ?? shown as one ?', () => {
   expect(questionsIn('what is accent??')).toEqual(['what is accent?'])
   expect(questionsIn('what is accent???')).toEqual(['what is accent?'])
   expect(questionsIn('アクセントは何？？')).toEqual(['アクセントは何?'])
   expect(questionsIn('what does "accent" mean??')).toEqual(['what does "accent" mean?'])
   expect(questionsIn('and the lines (the purple ones)??')).toEqual(['and the lines (the purple ones)?'])
   expect(questionsIn('what is accent? Is it orange?')).toEqual([])
-  expect(questionsIn('why?? and fix the band')).toEqual(['why?'])
-  expect(questionsIn('Test #26: 1 ✓\nWhy does it fold?? Is it fast?')).toEqual(['Why does it fold?'])
+  expect(questionsIn('why?? and fix the band')).toEqual([])
+  expect(questionsIn('Test #26: 1 ✓\nWhy does it fold?? Is it fast?')).toEqual([])
+  expect(questionsIn('The band folds at ten. Why ten? Is it the height?\nOr a fixed limit??')).toEqual(['The band folds at ten. Why ten? Is it the height? Or a fixed limit?'])
+  expect(questionsIn('First, why fold??\n\nAnd the colours: why pink??\n\nfix the rest')).toEqual(['First, why fold?', 'And the colours: why pink?'])
+  expect(questionsIn('Test #26: 1 ✓\n\nWhy does it fold??')).toEqual(['Why does it fold?'])
 })
 
 test('?? after a space, mid-word or inside code is not a tracked question', () => {
@@ -37,39 +41,48 @@ test('?? after a space, mid-word or inside code is not a tracked question', () =
   expect(questionsIn('run `x ?? y`')).toEqual([])
   expect(questionsIn('see `const a = b ?? c??`')).toEqual([])
   expect(questionsIn('```ts\nconst why = a ?? b??\n```\nthat is all')).toEqual([])
+  expect(questionsIn('why this??\n```ts\nconst a = b ?? c\n```')).toEqual(['why this?'])
   expect(questionsIn('what does `a ?? b` return??')).toEqual(['what does `a ?? b` return?'])
 })
 
 test('the note names the ?? questions of a prompt; a prompt with none has no question to note', () => {
-  expect(questionsIn('rename the option. why?? and what about tables??')).toEqual(['why?', 'and what about tables?'])
-  expect(questionNote(['what is accent?'])).toContain('this question with ?? to keep track of the answer: "what is accent?". For each, call the answer tool')
-  expect(questionNote(['why?', 'and what about tables?'])).toContain('these questions with ?? to keep track of the answer: "why?", "and what about tables?". For each, call the answer tool')
+  expect(questionsIn('rename the option. why?? and what about tables??')).toEqual(['rename the option. why? and what about tables?'])
+  expect(questionNote(['what is accent?'])).toContain('this paragraph with ?? to keep track of the answer, each paragraph one question: "what is accent?". For each, call the answer tool once')
+  expect(questionNote(['why?', 'and what about tables?'])).toContain('these paragraphs with ?? to keep track of the answer, each paragraph one question: "why?", "and what about tables?". For each, call the answer tool once')
   expect(questionsIn('what does this option do?')).toEqual([])
   expect(questionsIn('Test #26: tableEdge1 bold ?, checks: 1 ✓ 2 ✗')).toEqual([])
 })
 
 test('a question typed with ?? is found in the prompt that asked it, whatever the marks', () => {
   const asked = withAsked(NO_MARKS, ['why does it fold?', 'and what does `a ?? b` return?']).asked
-  expect(answersFrom([prompt('ok. why does it  fold???')], asked).unanswered.map(u => u.question)).toEqual(['why does it fold?'])
+  expect(answersFrom([prompt('ok.\n\nwhy does it  fold???')], asked).unanswered.map(u => u.question)).toEqual(['why does it fold?'])
   expect(answersFrom([prompt('and what does `a ?? b` return??')], asked).unanswered.map(u => u.question)).toEqual(['and what does `a ?? b` return?'])
   expect(answersFrom([prompt('why does it fold?？')], asked).unanswered).toEqual([{ kind: 'unanswered', id: 'q:why does it fold?', question: 'why does it fold?' }])
   expect(answersFrom([prompt('About your answer to "why does it fold?" (ten rows fit): so why?')], asked).unanswered).toEqual([])
+})
+
+test('an answer call closes the pending paragraph it names, by the whole paragraph or by its first sentence, before falling back to the oldest', () => {
+  const asked = withAsked(NO_MARKS, ['What is accent?', 'Why fold? It is slow?']).asked
+  const ask = prompt('What is accent??\n\nWhy fold? It is slow??')
+  expect(answersFrom([ask, call('a1', ANSWER_TOOL, answer('Why fold?', 'ten rows fit'))], asked).unanswered.map(u => u.question)).toEqual(['What is accent?'])
+  expect(answersFrom([ask, call('a1', ANSWER_TOOL, answer('Why fold? It is slow?', 'ten rows fit'))], asked).unanswered.map(u => u.question)).toEqual(['What is accent?'])
+  expect(answersFrom([ask, call('a1', ANSWER_TOOL, answer('the colours', 'pink'))], asked).unanswered.map(u => u.question)).toEqual(['Why fold? It is slow?'])
 })
 
 test('a ?? question asked again after its answer waits again, so a new answer call is taken; asked twice before an answer it waits once', () => {
   const asked = withAsked(NO_MARKS, ['why?']).asked
   const first = [prompt('why??'), call('a1', ANSWER_TOOL, answer('why?', 'because')), results('a1')]
   expect(answersFrom(first, asked).unanswered).toEqual([])
-  expect(answersFrom([...first, prompt('hm. why??')], asked).unanswered.map(u => u.question)).toEqual(['why?'])
-  expect(answersFrom([prompt('why??'), prompt('really, why??')], asked).unanswered.map(u => u.question)).toEqual(['why?'])
-  const again = [...first, prompt('hm. why??'), call('a2', ANSWER_TOOL, answer('why?', 'because, again'))]
+  expect(answersFrom([...first, prompt('hm.\n\nwhy??')], asked).unanswered.map(u => u.question)).toEqual(['why?'])
+  expect(answersFrom([prompt('why??'), prompt('really\n\nwhy??')], asked).unanswered.map(u => u.question)).toEqual(['why?'])
+  const again = [...first, prompt('hm.\n\nwhy??'), call('a2', ANSWER_TOOL, answer('why?', 'because, again'))]
   expect(answersFrom(again, asked)).toMatchObject({ unanswered: [], answers: [{ id: 'a1' }, { id: 'a2' }] })
   expect(answersFrom(again, asked, 'a2').unanswered.map(u => u.question)).toEqual(['why?'])
 })
 
 test('each answer call closes the question it names, or the oldest one asked before it when it names none; the rest are unanswered', () => {
   const asked = withAsked(NO_MARKS, ['what is accent?', 'and the lines?']).asked
-  const messages = [prompt('Test #26 done. what is accent?? and the lines??'), call('a1', ANSWER_TOOL, answer('what is accent?', "the theme's orange"))]
+  const messages = [prompt('Test #26 done.\n\nwhat is accent??\n\nand the lines??'), call('a1', ANSWER_TOOL, answer('what is accent?', "the theme's orange"))]
   expect(answersFrom(messages, asked)).toEqual({ answers: [{ kind: 'answer', id: 'a1', question: 'what is accent?', summary: "the theme's orange", target: 'a1' }], unanswered: [{ kind: 'unanswered', id: 'q:and the lines?', question: 'and the lines?' }] })
   const second = [messages[0]!, call('a2', ANSWER_TOOL, answer('And  the LINES?', 'purpose lines'))]
   expect(answersFrom(second, asked).unanswered.map(u => u.question)).toEqual(['what is accent?'])
@@ -82,15 +95,31 @@ test('each answer call closes the question it names, or the oldest one asked bef
 
 test('waiting commands are every hand-off entry of any reply, less refused calls and entries run or copied through their card', () => {
   const messages = [prompt('build it'), call('h0', HANDOFF_TOOL, card('/config', 'claude')), results('h0'), prompt('now the band'), call('h1', HANDOFF_TOOL, card('/reload-plugins', 'claude')), results('h1'), call('h2', HANDOFF_TOOL, card('ls', 'terminal')), results('h2'), call('h3', HANDOFF_TOOL, card('/x', 'claude')), results('h3', true)]
-  const groups = allWaiting(messages, { handoff: HANDOFF_TOOL })
+  const groups = allWaiting(messages, HANDOFF_TOOL)
   expect(groups.map(u => u.id)).toEqual(['h0', 'h1', 'h2'])
-  const ids = (marks = NO_MARKS, runs = {}) => waitingCommands(groups, marks, { runs, statuses: {} }).map(i => i.id)
+  const ids = (marks = NO_MARKS, runs = {}) => waitingCommands(groups, marks, { runs, shell: {} }).map(i => i.id)
   expect(ids()).toEqual(['h0.0', 'h1.0', 'h2.0'])
   expect(ids(NO_MARKS, { 'hh0.run0': 'ran' })).toEqual(['h1.0', 'h2.0'])
   expect(ids(NO_MARKS, { 'hh0.run0': 'failed' })).toEqual(['h0.0', 'h1.0', 'h2.0'])
   expect(ids(withCopied(NO_MARKS, 'hh2.copy0'))).toEqual(['h0.0', 'h1.0'])
   expect(ids(withCopied(NO_MARKS, 'hh1.all'))).toEqual(['h0.0', 'h2.0'])
   expect(withDismissed(NO_MARKS, ['h0.0'], '/config').dismissed).toEqual(['h0.0'])
+})
+
+const shellRun = (state: 'running' | 'done', code = 0): ShellRun =>
+  state === 'running'
+    ? { id: 'r', command: 'ls', startedAt: 1, runner: 'background', view: 'card', output: [], lineCount: 0, state: 'running' }
+    : { id: 'r', command: 'ls', startedAt: 1, runner: 'background', view: 'card', output: [], lineCount: 0, state: 'done', endedAt: 2, ending: 'exit', code }
+
+test('a command run from a pane, tab, window, bg or custom button leaves the band once its latest run ends with exit 0, the rule the card uses for its ✓', () => {
+  const groups = allWaiting([prompt('go'), call('h1', HANDOFF_TOOL, card('ls', 'terminal')), results('h1')], HANDOFF_TOOL)
+  const ids = (runs: readonly ShellRun[]) => waitingCommands(groups, NO_MARKS, { runs: {}, shell: { 'hh1.run0': runs } }).map(i => i.id)
+  expect(ids([])).toEqual(['h1.0'])
+  expect(ids([shellRun('running')])).toEqual(['h1.0'])
+  expect(ids([shellRun('done', 2)])).toEqual(['h1.0'])
+  expect(ids([shellRun('done')])).toEqual([])
+  expect(ids([shellRun('done', 1), shellRun('done')])).toEqual(['h1.0'])
+  expect(ids([{ ...shellRun('done'), runner: 'tab', files: { status: 's', err: 'e', script: 'x' } } as ShellRun])).toEqual([])
 })
 
 const set33 = { title: 'Test #33: open-items band', label: '33.', steps: [{ kind: 'claude', text: '/prismantis try answers', where: 'here' }, { kind: 'tell', text: 'Did the jump land?', where: 'here' }] }
@@ -110,16 +139,12 @@ test('an open test set is a band item until a tell answer starts with its step l
   expect(setName({ label: '7.', steps: [] })).toBe('steps 7.')
 })
 
-test('steps-card commands (Claude Code input, terminal, type) wait too, until run, copied or the step is marked done', () => {
-  const set = { title: 'Test #34: steps commands', label: '34.', steps: [{ kind: 'claude', text: '/reload-plugins', where: 'here' }, { kind: 'do', text: 'Open the pane', where: 'here' }, { kind: 'terminal', text: 'ls', where: 'Shell #1', opens: { name: 'Shell #1', is: 'terminal' } }, { kind: 'type', text: 'hello', where: 'here' }, { kind: 'tell', text: 'Seen it?', where: 'here' }] }
-  const groups = allWaiting([prompt('go'), call('s1', STEPS_TOOL, set), results('s1')], { handoff: HANDOFF_TOOL, steps: STEPS_TOOL })
-  const ids = (marks = NO_MARKS, done = NOTHING_DONE) => waitingCommands(groups, marks, done).map(i => i.id)
-  expect(waitingCommands(groups, NO_MARKS, NOTHING_DONE).map(i => [i.id, i.shell, i.command, i.target])).toEqual([['s1.s0', 'claude', '/reload-plugins', 's1'], ['s1.s2', 'terminal', 'ls', 's1'], ['s1.s3', 'type', 'hello', 's1']])
-  expect(ids(NO_MARKS, { runs: { 'ss1.run0': 'ran' }, statuses: {} })).toEqual(['s1.s2', 's1.s3'])
-  expect(ids(NO_MARKS, { runs: {}, statuses: { 'ss1.status2': 'passed' } })).toEqual(['s1.s0', 's1.s3'])
-  expect(ids(NO_MARKS, { runs: {}, statuses: { 'ss1.status2': 'failed' } })).toEqual(['s1.s0', 's1.s2', 's1.s3'])
-  expect(ids(withCopied(NO_MARKS, 'ss1.copy3'))).toEqual(['s1.s0', 's1.s2'])
-  expect(allWaiting([call('s1', STEPS_TOOL, set)], { handoff: HANDOFF_TOOL })).toEqual([])
+test('a steps call is one band entry, the test set: its Claude Code and terminal steps never become command entries; only hand-off cards do', () => {
+  const set = { title: 'Test #34: steps commands', label: '34.', steps: [{ kind: 'claude', text: '/reload-plugins', where: 'here' }, { kind: 'terminal', text: 'ls', where: 'Shell #1', opens: { name: 'Shell #1', is: 'terminal' } }, { kind: 'tell', text: 'Seen it?', where: 'here' }] }
+  const messages = [prompt('go'), call('s1', STEPS_TOOL, set), results('s1'), call('h1', HANDOFF_TOOL, card('tsc -p .', 'terminal')), results('h1')]
+  const items = [...openTests(messages, STEPS_TOOL, TRIALS), ...waitingCommands(allWaiting(messages, HANDOFF_TOOL), NO_MARKS, NOTHING_DONE)]
+  expect(items.map(item => [item.kind, item.id])).toEqual([['test', 's1'], ['command', 'h1.0']])
+  expect(allWaiting([call('s1', STEPS_TOOL, set)], HANDOFF_TOOL)).toEqual([])
 })
 
 test('the resolve tool takes an item and a one-line reason; an item names a test by label or title, a command by text or card id, a question by its text', () => {
@@ -129,7 +154,7 @@ test('the resolve tool takes an item and a one-line reason; an item names a test
   const opened = [prompt('go'), call('s32', STEPS_TOOL, set32), results('s32'), call('h1', HANDOFF_TOOL, card('/reload-plugins', 'claude')), results('h1')]
   const items = [
     ...openTests(opened, STEPS_TOOL, TRIALS),
-    ...waitingCommands(allWaiting(opened, { handoff: HANDOFF_TOOL }), NO_MARKS, NOTHING_DONE),
+    ...waitingCommands(allWaiting(opened, HANDOFF_TOOL), NO_MARKS, NOTHING_DONE),
     ...answersFrom([prompt('also: what is accent?'), call('a1', ANSWER_TOOL, answer('what is accent?', 'the orange'))], ['also: what is accent?']).answers,
     { kind: 'unanswered' as const, id: 'q:and why?', question: 'and why?' },
   ]

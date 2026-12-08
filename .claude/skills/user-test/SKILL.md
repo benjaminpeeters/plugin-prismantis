@@ -25,6 +25,7 @@ How it works here:
 - Offer 5 or 6 really different options per variable (layout, structure, what is shown), not colour tweaks: the user picks between ideas, and shades are tuned later.
 - Every option draws the same real content, so the only difference on screen is the variable.
 - Once the user picks a variable, take it out of the trial in the same change: fix it in code, or make it a real option with the pick as default (AGENTS.md "Adding an option"), and add `{ feature, variable, pick, decided }` (the trial name and the date, `YYYY-MM-DD`) to `DECIDED` in `hooks/trials.tsx`, which checks the list itself at load. `checkedSpec` refuses a trial that offers a variable decided under its own name; since `TRIAL_SPECS` is checked at module load, the hooks module then fails to load, and with it the plugin and every test that runs a command or mounts a drawing: a decided row is never asked again. Only open variables stay listed, so the band shrinks as decisions land.
+- A trial sent back without a pick: build what the comment asks, in the user's words, and keep every option they did not reject (AGENTS.md "Choosing a look live").
 - A check the user confirms (✓) is removed from the spec in the change that confirms it and never returns. A new round holds only what is still open (a ✗, ~, ◐, ? or – mark, an unpicked variable) or new; a feature with nothing open gets no test.
 - Before the merge, remove any trial whose variables are all decided, with its spec, draw function and content.
 

@@ -1,12 +1,12 @@
 import type { SessionMessage } from 'claude-code'
 
-import type { AnswerItem, CommandItem, CommandShell, OpenFound, OpenItem, OpenMarks, Removal, RunMark, TestItem, UnansweredItem, Verdict } from '../types'
-import { copyAllMark, copyMark, runMark } from './cards'
+import type { AnswerItem, CommandItem, OpenFound, OpenItem, OpenMarks, Removal, RunMark, ShellRun, TestItem, UnansweredItem } from '../types'
+import { copyAllMark, copyMark, isCommand, runMark } from './cards'
 import { cardOf, toolHandoff } from './handoff'
-import type { CardKind } from './places'
+import { isSuccess, latestRun } from './runs'
 import { SHORT_LINE, isObject, oneLine, trimmed } from './places'
 import type { StepSet } from './steps'
-import { answerText, statusKey, stepCard, toolSteps } from './steps'
+import { answerText, toolSteps } from './steps'
 import { refusedIds } from './turns'
 
 const ANSWER_TOOL_NAME = 'answer'
@@ -18,13 +18,13 @@ export const ANSWER_TOOL_SPEC = {
   description: [
     'Mark where your answer to a question the user marked with ?? starts, so the user finds it again: the band above the prompt shows the summary with a button that jumps back here.',
     'Call it right before you write the answer, then write the full answer in your reply as usual; do not repeat the summary.',
-    'Call it once per question the user ended with ?? (the context then lists them), and for no other question: a call while no such question waits for its answer is refused.',
+    'Call it once per paragraph the user ended with ?? (the context then lists them; the whole paragraph is the question), and for no other question: a call while no such question waits for its answer is refused.',
     `summary is one line of at most ${SHORT_LINE} characters that gives the answer itself, not the topic.`,
   ].join(' '),
   inputSchema: {
     type: 'object',
     properties: {
-      question: { type: 'string', description: "The user's question, in their words or shortened, one line" },
+      question: { type: 'string', description: 'The paragraph the user ended with ??, as written, collapsed to one line' },
       summary: { type: 'string', maxLength: SHORT_LINE, description: `The answer in one line of at most ${SHORT_LINE} characters` },
     },
     required: ['question', 'summary'],
@@ -36,7 +36,7 @@ export const ANSWER_TOOL_SPEC = {
 export const ANSWER_RESULT = 'Shown to the user in the band above the prompt, with a button that jumps back to this point. Write the full answer right after this call.'
 
 export const questionNote = (questions: readonly string[]): string =>
-  `prismantis: the user ended ${questions.length === 1 ? 'this question' : 'these questions'} with ?? to keep track of the answer: ${questions.map(q => JSON.stringify(q)).join(', ')}. For each, call the ${ANSWER_TOOL_NAME} tool right before your answer to it, with the question and a one-line summary of the answer (at most ${SHORT_LINE} characters), then write the full answer and go on with the work.`
+  `prismantis: the user ended ${questions.length === 1 ? 'this paragraph' : 'these paragraphs'} with ?? to keep track of the answer, each paragraph one question: ${questions.map(q => JSON.stringify(q)).join(', ')}. For each, call the ${ANSWER_TOOL_NAME} tool once, right before your answer to it, with the question and a one-line summary of the answer (at most ${SHORT_LINE} characters), then write the full answer and go on with the work.`
 
 export const NO_QUESTION_WAITING = `No question the user marked with ?? waits for an answer: call ${ANSWER_TOOL_NAME} only for a question the user ended with ??, and answer any other question in your reply alone.`
 
@@ -66,11 +66,9 @@ const KEPT = 500
 
 const ASKED_KEPT = 50
 
-const KEY_ROOM = 300
-
 const collapse = (text: string): string => text.trim().replace(/\s+/g, ' ')
 
-const SEGMENTS = /\n+|(?<=[.!?。！？])\s+/
+const PARAGRAPHS = /\n[ \t]*\n/
 
 const TRACKED = /[\p{L}\p{N}"'`)\]」』”’][?？]{2,}$/u
 
@@ -82,7 +80,7 @@ const INLINE_CODE = /(`+)[^`\n]+?\1/g
 
 const HIDDEN_MARK = '\uE000'
 
-const hideCodeMarks = (text: string): string => text.replace(FENCE, '\n').replace(INLINE_CODE, code => code.replace(/[?？]/g, HIDDEN_MARK))
+const hideCodeMarks = (text: string): string => text.replace(FENCE, '\n\n').replace(INLINE_CODE, code => code.replace(/[?？]/g, HIDDEN_MARK))
 
 const showCodeMarks = (text: string): string => text.replaceAll(HIDDEN_MARK, '?')
 
@@ -90,10 +88,10 @@ const oneMark = (text: string): string => showCodeMarks(text.replace(MARKS_RUN, 
 
 export const questionsIn = (text: string): string[] =>
   hideCodeMarks(text)
-    .split(SEGMENTS)
+    .split(PARAGRAPHS)
     .map(collapse)
-    .filter(segment => TRACKED.test(segment))
-    .map(segment => oneMark(segment).slice(0, KEY_ROOM))
+    .filter(paragraph => TRACKED.test(paragraph))
+    .map(oneMark)
 
 const added = (list: readonly string[], items: readonly string[], kept: number): string[] => [...new Set([...list, ...items])].slice(-kept)
 
@@ -127,67 +125,42 @@ export const broughtBack = (marks: OpenMarks): OpenMarks => {
 
 export const toggledMore = (marks: OpenMarks): OpenMarks => ({ ...marks, more: !marks.more })
 
-export type CardTool = 'handoff' | 'steps'
-
-export type WaitingUse = { id: string; tool: CardTool; input: unknown }
+export type WaitingUse = { id: string; input: unknown }
 
 const callsOf = (m: SessionMessage, tool: string, refused: ReadonlySet<string>) => (m.role === 'assistant' ? m.toolUses.filter(use => use.tool === tool && !refused.has(use.tool_use_id)) : [])
 
-export type CardToolNames = Partial<Record<CardTool, string>>
-
-const cardCalls = (m: SessionMessage, tools: CardToolNames, refused: ReadonlySet<string>): WaitingUse[] =>
-  m.role === 'assistant'
-    ? m.toolUses.flatMap(use => {
-        const tool = (Object.keys(tools) as CardTool[]).find(kind => tools[kind] === use.tool)
-        return tool && !refused.has(use.tool_use_id) ? [{ id: use.tool_use_id, tool, input: use.input }] : []
-      })
-    : []
-
-export const allWaiting = (messages: readonly SessionMessage[], tools: CardToolNames): WaitingUse[] => {
+export const allWaiting = (messages: readonly SessionMessage[], handoffTool: string): WaitingUse[] => {
   const refused = refusedIds(messages)
-  return messages.flatMap(m => cardCalls(m, tools, refused))
+  return messages.flatMap(m => callsOf(m, handoffTool, refused).map(use => ({ id: use.tool_use_id, input: use.input })))
 }
-
-const isCommandShell = (kind: CardKind): kind is CommandShell => kind === 'claude' || kind === 'terminal' || kind === 'type'
 
 const HANDOFF_KEY = 'h'
 
-const STEPS_KEY = 's'
-
-const handoffItems = (use: WaitingUse): CommandItem[] => {
+export const commandItems = (use: WaitingUse): CommandItem[] => {
   const handoff = toolHandoff(use.input, 'drawn')
   if (!handoff.ok) return []
   const key = `${HANDOFF_KEY}${use.id}`
   return handoff.entries.flatMap((entry, i) => {
     const card = cardOf(entry)
-    if (!isCommandShell(card.kind)) throw new Error(`prismantis: hand-off entry ${i} of ${use.id} is a ${card.kind}, not a command`)
-    return [{ kind: 'command', id: `${use.id}.${i}`, shell: card.kind, command: card.text, target: use.id, copyKey: copyMark(key, i), allKey: copyAllMark(key), runKey: runMark('', key, i), statusKey: undefined }]
+    if (!isCommand(card.kind)) throw new Error(`prismantis: hand-off entry ${i} of ${use.id} is a ${card.kind}, not a command`)
+    return [{ kind: 'command', id: `${use.id}.${i}`, shell: card.kind, command: card.text, target: use.id, copyKey: copyMark(key, i), allKey: copyAllMark(key), runKey: runMark('', key, i) }]
   })
 }
 
-const stepItems = (use: WaitingUse): CommandItem[] => {
-  const found = toolSteps(use.input, 'drawn')
-  if (!found.ok) return []
-  const key = `${STEPS_KEY}${use.id}`
-  return found.set.steps.flatMap((step, i) => {
-    if (!isCommandShell(step.kind)) return []
-    const card = stepCard(step)
-    if (!isCommandShell(card.kind)) throw new Error(`prismantis: step ${i} of ${use.id} is a ${step.kind} step drawn as a ${card.kind} card`)
-    return [{ kind: 'command', id: `${use.id}.s${i}`, shell: card.kind, command: card.text, target: use.id, copyKey: copyMark(key, i), allKey: undefined, runKey: runMark('', key, i), statusKey: statusKey('', key, i) }]
-  })
+export type Done = { runs: Readonly<Record<string, RunMark>>; shell: Readonly<Record<string, readonly ShellRun[]>> }
+
+export const NOTHING_DONE: Done = { runs: {}, shell: {} }
+
+const shellRan = (item: CommandItem, done: Done): boolean => {
+  const latest = latestRun(done.shell[item.runKey] ?? [])
+  return latest !== undefined && isSuccess(latest)
 }
-
-export const commandItems = (use: WaitingUse): CommandItem[] => (use.tool === 'handoff' ? handoffItems(use) : stepItems(use))
-
-export type Done = { runs: Readonly<Record<string, RunMark>>; statuses: Readonly<Record<string, Verdict>> }
-
-export const NOTHING_DONE: Done = { runs: {}, statuses: {} }
 
 export const isHandled = (item: CommandItem, marks: OpenMarks, done: Done): boolean =>
   done.runs[item.runKey] === 'ran' ||
+  shellRan(item, done) ||
   marks.copied.includes(item.copyKey) ||
-  (item.allKey !== undefined && marks.copied.includes(item.allKey)) ||
-  (item.statusKey !== undefined && done.statuses[item.statusKey] === 'passed')
+  (item.allKey !== undefined && marks.copied.includes(item.allKey))
 
 export const waitingCommands = (uses: readonly WaitingUse[], marks: OpenMarks, done: Done): CommandItem[] =>
   uses.flatMap(commandItems).filter(item => !isHandled(item, marks, done))
@@ -198,8 +171,13 @@ export type Answers = { answers: AnswerItem[]; unanswered: UnansweredItem[] }
 
 const same = (a: string, b: string): boolean => collapse(a).toLowerCase() === collapse(b).toLowerCase()
 
+const SENTENCE_END = /(?<=[.!?。！？])\s+/
+
+export const firstSentence = (question: string): string => question.split(SENTENCE_END)[0]!
+
 const answered = (pending: string[], question: string): void => {
-  const at = pending.findIndex(asked => same(asked, question))
+  const exact = pending.findIndex(asked => same(asked, question))
+  const at = exact !== -1 ? exact : pending.findIndex(asked => same(firstSentence(asked), firstSentence(question)))
   pending.splice(at === -1 ? 0 : at, 1)
 }
 
