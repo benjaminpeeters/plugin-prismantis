@@ -101,6 +101,7 @@ declare module 'claude-code' {
       formulas: Record<string, unknown>
       dir: string
       unfolded: string[]
+      agentCalls: Record<string, string>
       handoffRuns: Record<string, RunMark>
       stepsStatus: Record<string, Verdict>
       trialState: Shaped<TrialState>

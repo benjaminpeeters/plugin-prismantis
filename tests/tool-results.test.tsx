@@ -11,12 +11,25 @@ const engine = (on: On) => on('ui.render', ($, e) => {
   return <Text>engine</Text>
 })
 
-const inApp = (on: On, messages: unknown[] = [], agents: unknown[] = []) => {
+type Transcript = () => { value: never } | { deny: string }
+
+const inAppWith = (on: On, transcript: Transcript, agents: unknown[] = []) => {
   mock.env(on, { HOME: '/home/demo' })
   on('session.root', () => ({ value: '/home/demo/app' }))
-  on('session.messages', () => ({ value: messages as never }))
+  on('session.messages', transcript)
   on('agent.list', () => ({ value: agents as never }))
   claudeAt(on, '2.1.295')
+}
+
+const inApp = (on: On, messages: unknown[] = [], agents: unknown[] = []) => inAppWith(on, () => ({ value: messages as never }), agents)
+
+const readsTranscript = (on: On) => {
+  const clock = mock.clock(on)
+  return async <T,>(drawing: Promise<T>): Promise<T> => {
+    const drawn = await drawing
+    await clock.settle()
+    return drawn
+  }
 }
 
 const SUBAGENTS = [{ id: 'a1b2', type: 'general-purpose', description: 'Look around', status: 'completed' }]
@@ -155,8 +168,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`a message from another session reads from session: with its name in bold, sessionReplyIcon in sessionColor on the right on ${surface}`, async ($, on) => {
     engine(on)
+    const drawn = readsTranscript(on)
     inApp(on, [], SUBAGENTS)
-    const ui = await $.ui.mount(fromSession)
+    const ui = await drawn($.ui.mount(fromSession))
     expect(await asideIn(ui)).toBe(true)
     expect(await ui.find({ type: 'Text', text: /^from session: plugin-prismantis-d8 · review stage: 7 of 7 jobs submitted$/ })).toBeTruthy()
     const head = await ui.find({ type: 'Text', text: /^from session: $/ })
@@ -170,8 +184,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`a SendMessage to another session reads to session: with its name in bold, sessionIcon in sessionColor on ${surface}`, async ($, on) => {
     engine(on)
+    const drawn = readsTranscript(on)
     inApp(on, [], SUBAGENTS)
-    const row = await $.ui.mount(toSession)
+    const row = await drawn($.ui.mount(toSession))
     expect(await row.find({ type: 'Text', text: /^to session: plugin-prismantis-d8 · Ask for its status$/ })).toBeTruthy()
     expect((await row.find({ type: 'Text', text: /^ ⇢$/ }))?.props.color).toBe('magenta')
     await row.unmount()
@@ -191,11 +206,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`a failed send to a session draws its quiet failure on the sessionAlign side, not the agentAlign one, on ${surface}`, { options: { sessionAlign: 'left', toolOutput: 'quiet' } }, async ($, on) => {
     engine(on)
+    const drawn = readsTranscript(on)
     inApp(on, [], SUBAGENTS)
-    const row = await $.ui.mount(toSession)
+    const row = await drawn($.ui.mount(toSession))
     expect(await asideIn(row)).toBe(false)
     await row.unmount()
-    const failure = await $.ui.mount({ ...view, component: 'ToolResult', props: { tool_use_id: toSession.props.tool_use_id, tool: 'SendMessage', output: 'No session named plugin-prismantis-d8', isErrored: true } })
+    const failure = await drawn($.ui.mount({ ...view, component: 'ToolResult', props: { tool_use_id: toSession.props.tool_use_id, tool: 'SendMessage', output: 'No session named plugin-prismantis-d8', isErrored: true } }))
     expect(await failure.find({ type: 'Text', text: /No session named/ })).toBeTruthy()
     expect(await asideIn(failure)).toBe(false)
     await failure.unmount()
@@ -732,9 +748,10 @@ test('a message from a colored agent of this session draws its sender as the sam
 
 test('a session named like an agent type that is not one of this session\'s agents draws as a session, with no badge', async ($, on) => {
   engine(on)
+  const drawn = readsTranscript(on)
   inApp(on)
   agentFiles(on, COLORED)
-  const ui = await $.ui.mount(peerFrom('weekly-news'))
+  const ui = await drawn($.ui.mount(peerFrom('weekly-news')))
   expect((await ui.find({ type: 'Text', text: /^weekly-news$/ }))?.props.backgroundColor).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /^from session: weekly-news · explorer: 24 files$/ })).toBeTruthy()
   await ui.unmount()
@@ -843,8 +860,9 @@ test('a finished notice tied to the SendMessage that resumed a subagent is a sub
 
 test('a send that reports success false says failed, its glyph in the failure color', async ($, on) => {
   engine(on)
+  const drawn = readsTranscript(on)
   inApp(on)
-  const ui = await $.ui.mount({ ...wide, component: 'ToolUse', props: { tool_use_id: 's-6', tool: 'SendMessage', input: { to: 'gone-session', summary: 'Ping' }, output: { success: false, message: 'No agent named gone-session is reachable.' }, isRunning: false, isErrored: false, isInterrupted: false } })
+  const ui = await drawn($.ui.mount({ ...wide, component: 'ToolUse', props: { tool_use_id: 's-6', tool: 'SendMessage', input: { to: 'gone-session', summary: 'Ping' }, output: { success: false, message: 'No agent named gone-session is reachable.' }, isRunning: false, isErrored: false, isInterrupted: false } }))
   expect(await ui.find({ type: 'Text', text: /^to session: gone-session · Ping failed$/ })).toBeTruthy()
   await ui.unmount()
 })
@@ -861,8 +879,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`talkPreview false ends a message row at the name on ${surface}`, { options: { talkPreview: false } }, async ($, on) => {
     engine(on)
+    const drawn = readsTranscript(on)
     inApp(on)
-    const ui = await $.ui.mount(sessionPing)
+    const ui = await drawn($.ui.mount(sessionPing))
     expect(await ui.find({ type: 'Text', text: /^from session: cage-2026-11-03-2$/ })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /pong from/ })).toBeUndefined()
     await ui.unmount()
@@ -870,8 +889,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`clicking a message row opens the whole message under it and clicking again closes it on ${surface}`, async ($, on) => {
     engine(on)
+    const drawn = readsTranscript(on)
     inApp(on)
-    const ui = await $.ui.mount({ ...sessionPing, requestId: 'u-click' })
+    const ui = await drawn($.ui.mount({ ...sessionPing, requestId: 'u-click' }))
     expect(await labelled(ui, 'show message')).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /^pong from cage-2026-11-03-2\nsecond line$/ })).toBeUndefined()
     await ui.press({ key: 'msgfold.rows' })
@@ -884,12 +904,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`clicking a SendMessage row opens the message that was sent, and its folded result with it, on ${surface}`, { options: { toolResults: 'folded' } }, async ($, on) => {
     engine(on)
+    const drawn = readsTranscript(on)
     inApp(on)
-    const row = await $.ui.mount(sentPing)
+    const row = await drawn($.ui.mount(sentPing))
     await row.press({ key: 'msgfold.rows' })
     expect(await row.find({ type: 'Text', text: /^Please reply pong\.$/ })).toBeTruthy()
     await row.unmount()
-    const result = await $.ui.mount({ ...surfaced, component: 'ToolResult', props: { tool_use_id: sentPing.props.tool_use_id, tool: 'SendMessage', output: { success: true }, isErrored: false } })
+    const result = await drawn($.ui.mount({ ...surfaced, component: 'ToolResult', props: { tool_use_id: sentPing.props.tool_use_id, tool: 'SendMessage', output: { success: true }, isErrored: false } }))
     expect(await result.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
     await result.unmount()
   })
@@ -904,8 +925,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`talkMessageColor plain draws the message text in the usual text color, the head and name keeping the row color, on ${surface}`, { options: { talkMessageColor: 'plain', codeTextColor: '#dddddd' } }, async ($, on) => {
     engine(on)
+    const drawn = readsTranscript(on)
     inApp(on)
-    const ui = await $.ui.mount(sessionPing)
+    const ui = await drawn($.ui.mount(sessionPing))
     expect((await ui.find({ type: 'Text', text: /^ · pong from cage-2026-11-03-2$/ }))?.props.color).toBe('#dddddd')
     expect((await ui.find({ type: 'Text', text: /^from session: $/ }))?.props.color).toBe('magenta')
     await ui.unmount()
@@ -913,8 +935,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`an opened message sits on the edit card background on ${surface}`, { options: { diffBackgroundColor: '#202030' } }, async ($, on) => {
     engine(on)
+    const drawn = readsTranscript(on)
     inApp(on)
-    const ui = await $.ui.mount({ ...sessionPing, requestId: 'u-bg' })
+    const ui = await drawn($.ui.mount({ ...sessionPing, requestId: 'u-bg' }))
     await ui.press({ key: 'msgfold.rows' })
     expect((await ui.findAll({ type: 'Box' })).find(b => b.props.backgroundColor === '#202030')).toBeTruthy()
     await ui.unmount()
@@ -922,8 +945,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`hovering a message row in a hex color softens that color toward the background, keeping its hue, on ${surface}`, { options: { sessionColor: '#d6409f' } }, async ($, on) => {
     engine(on)
+    const drawn = readsTranscript(on)
     inApp(on)
-    const ui = await $.ui.mount({ ...sessionPing, requestId: 'u-hex' })
+    const ui = await drawn($.ui.mount({ ...sessionPing, requestId: 'u-hex' }))
     const hover = await headHover(ui)
     expect(hover?.dimColor).toBeUndefined()
     expect(hover?.color).toMatch(/^#[0-9a-f]{6}$/)
@@ -933,19 +957,38 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`hovering a message row in a named color falls back to the terminal dim on ${surface}`, async ($, on) => {
     engine(on)
+    const drawn = readsTranscript(on)
     inApp(on)
-    const ui = await $.ui.mount({ ...sessionPing, requestId: 'u-named' })
+    const ui = await drawn($.ui.mount({ ...sessionPing, requestId: 'u-named' }))
     expect((await headHover(ui))?.dimColor).toBe(true)
     await ui.unmount()
   })
 }
 
-test('two subagent replies drawn at once after a reload both wait for the one transcript scan', async ($, on) => {
+const AGENT_CALL = [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 'x-4', tool: 'Agent', input: { subagent_type: 'feature-dev:code-explorer', description: 'Look', prompt: 'Look.' }, agentId: 'a-4' }] }]
+
+const transcriptReads = (on: On, readable: (read: number) => boolean) => {
+  const seen = { reads: 0, toasts: [] as string[] }
+  inAppWith(on, () => {
+    seen.reads += 1
+    return readable(seen.reads) ? { value: AGENT_CALL as never } : { deny: 'transcript not ready' }
+  })
+  agentFiles(on, {})
+  on('ui.toast', (_, e) => {
+    seen.toasts.push(e.text)
+    return { value: undefined }
+  })
+  return seen
+}
+
+test('two subagent replies drawn at once after a reload share one transcript read and both become subagent rows once it lands', async ($, on) => {
   engine(on)
-  inApp(on, [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 'x-2', tool: 'Agent', input: { subagent_type: 'feature-dev:code-explorer', description: 'Look', prompt: 'Look.' }, agentId: 'a-r', result: { status: 'async_launched', agentId: 'a-r' } }] }])
-  const [a, b] = await Promise.all([$.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-a' }), $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-b' })])
+  const drawn = readsTranscript(on)
+  const seen = transcriptReads(on, () => true)
+  const [a, b] = await drawn(Promise.all([$.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-a' }), $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-b' })]))
   expect(await a.find({ type: 'Text', text: /^from subagent: / })).toBeTruthy()
   expect(await b.find({ type: 'Text', text: /^from subagent: / })).toBeTruthy()
+  expect(seen.reads).toBe(1)
   await a.unmount()
   await b.unmount()
 })
@@ -962,36 +1005,124 @@ test('a foreground Agent call is remembered too, so its replies stay subagent ro
 
 test('after a reload a subagent missing from the agent list is still found through its Agent call in the transcript', async ($, on) => {
   engine(on)
+  const drawn = readsTranscript(on)
   inApp(on, [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 'x-1', tool: 'Agent', input: { subagent_type: 'feature-dev:code-explorer', description: 'Look', prompt: 'Look.' }, agentId: 'a-old' }] }])
-  const ui = await $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-old' })
+  const ui = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-old' }))
   expect(await ui.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
   await ui.unmount()
 })
 
 test('after a reload a SendMessage to a subagent id is found through the Agent call that spawned it', async ($, on) => {
   engine(on)
+  const drawn = readsTranscript(on)
   inApp(on, [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 'x-3', tool: 'Agent', input: { subagent_type: 'feature-dev:code-explorer', description: 'Look', prompt: 'Look.' }, agentId: 'a-gone' }] }])
-  const ui = await $.ui.mount({ ...wide, component: 'ToolUse', props: { tool_use_id: 'm-gone', tool: 'SendMessage', input: { to: 'a-gone', summary: 'Go on', message: 'Go on.' }, output: { success: true }, isRunning: false, isErrored: false, isInterrupted: false } })
+  const ui = await drawn($.ui.mount({ ...wide, component: 'ToolUse', props: { tool_use_id: 'm-gone', tool: 'SendMessage', input: { to: 'a-gone', summary: 'Go on', message: 'Go on.' }, output: { success: true }, isRunning: false, isErrored: false, isInterrupted: false } }))
   expect(await ui.find({ type: 'Text', text: /^to subagent: feature-dev:code-explorer · Go on$/ })).toBeTruthy()
   await ui.unmount()
 })
 
-test('a transcript scan that failed is tried again on the next row, not kept failed', async ($, on) => {
+test('a reply drawn before the transcript is read keeps Claude Code\'s row until the read lands, then turns into the subagent row', async ($, on) => {
   engine(on)
-  mock.env(on, { HOME: '/home/demo' })
-  on('session.root', () => ({ value: '/home/demo/app' }))
-  on('agent.list', () => ({ value: [] as never }))
-  claudeAt(on, '2.1.295')
-  let reads = 0
-  on('session.messages', () => {
-    reads += 1
-    if (reads === 1) throw new Error('transcript not ready')
-    return { value: [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 'x-4', tool: 'Agent', input: { subagent_type: 'feature-dev:code-explorer', description: 'Look', prompt: 'Look.' }, agentId: 'a-4' }] }] as never }
-  })
-  const first = await $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-4a' }).catch(() => undefined)
-  await first?.unmount()
-  const ui = await $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-4b' })
+  const clock = mock.clock(on)
+  const seen = transcriptReads(on, () => true)
+  const ui = await $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-4' })
+  expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
+  expect(seen.reads).toBe(0)
+  await clock.settle()
   expect(await ui.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
-  expect(reads).toBe(2)
+  expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+  expect(seen.reads).toBe(1)
   await ui.unmount()
+})
+
+test('a transcript read that failed leaves Claude Code\'s row without failing the drawing, and the next row reads it again', async ($, on) => {
+  engine(on)
+  const drawn = readsTranscript(on)
+  const seen = transcriptReads(on, read => read > 1)
+  const first = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-4a' }))
+  expect(await first.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
+  expect(await first.find({ type: 'Text', text: /^from subagent: / })).toBeUndefined()
+  expect(seen.reads).toBe(1)
+  await first.unmount()
+  const ui = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-4b' }))
+  expect(await ui.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
+  expect(seen.reads).toBe(2)
+  await ui.unmount()
+})
+
+test('a transcript that stays unreadable gives one toast with its reason, not one per row', async ($, on) => {
+  engine(on)
+  const drawn = readsTranscript(on)
+  const seen = transcriptReads(on, () => false)
+  for (const id of ['u-5a', 'u-5b', 'u-5c']) {
+    const ui = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: id }))
+    expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
+    await ui.unmount()
+  }
+  expect(seen.reads).toBe(3)
+  expect(seen.toasts).toHaveLength(1)
+  expect(seen.toasts[0]).toContain('could not read the transcript')
+  expect(seen.toasts[0]).toContain('transcript not ready')
+})
+
+test('a transcript read that works after a failure draws the subagent row, and settles who is who for later rows without another read or toast', async ($, on) => {
+  engine(on)
+  const drawn = readsTranscript(on)
+  const seen = transcriptReads(on, read => read === 2)
+  const failed = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-6a' }))
+  await failed.unmount()
+  expect(seen.toasts).toHaveLength(1)
+  const read = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-6b' }))
+  expect(await read.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
+  await read.unmount()
+  const later = await drawn($.ui.mount({ ...peerFrom('weekly-news'), requestId: 'u-6c' }))
+  expect(await later.find({ type: 'Text', text: /^from session: weekly-news · / })).toBeTruthy()
+  await later.unmount()
+  expect(seen.reads).toBe(2)
+  expect(seen.toasts).toHaveLength(1)
+})
+
+test('a row drawn while the transcript read is still being stored keeps Claude Code\'s row, caches no session row, and becomes the subagent row once it is stored', async ($, on) => {
+  engine(on)
+  const clock = mock.clock(on)
+  const seen = transcriptReads(on, () => true)
+  let held = 0
+  on('state.set', { plugin: 'prismantis', key: 'agentCalls' }, async (_, e, next) => {
+    held += 1
+    await clock.sleep(10)
+    return next(e)
+  })
+  const first = await $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-7a' })
+  await clock.settle()
+  expect(held).toBe(1)
+  const during = await $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-7b' })
+  expect(await during.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
+  expect(await during.find({ type: 'Text', text: /^from session: / })).toBeUndefined()
+  await clock.advance(10)
+  expect(await during.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
+  expect(await first.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
+  expect(seen.reads).toBe(1)
+  await first.unmount()
+  await during.unmount()
+})
+
+test('a transcript read whose result could not be stored is not taken as done: it warns once and the next row reads again', async ($, on) => {
+  engine(on)
+  const drawn = readsTranscript(on)
+  const seen = transcriptReads(on, () => true)
+  let writes = 0
+  on('state.set', { plugin: 'prismantis', key: 'agentCalls' }, (_, e, next) => {
+    writes += 1
+    return writes === 1 ? { deny: 'state store full' } : next(e)
+  })
+  const first = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-8a' }))
+  expect(await first.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
+  expect(seen.toasts).toHaveLength(1)
+  expect(seen.toasts[0]).toContain('state store full')
+  await first.unmount()
+  const again = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-8b' }))
+  expect(await again.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
+  expect(seen.reads).toBe(2)
+  expect(seen.toasts).toHaveLength(1)
+  await again.unmount()
 })

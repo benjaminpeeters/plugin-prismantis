@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { CommandRunResult, EngineInterface, PluginOptions, PromptOrigin, PromptSubmitInput, Register, RenderElement, RenderSurface } from 'claude-code'
+import type { CommandRunResult, EngineInterface, PluginOptions, PromptOrigin, PromptSubmitInput, Register, RenderElement, RenderSurface, SessionMessage } from 'claude-code'
 
 import { clockText, endedAt, promptKey, sentAt, turnOf, withRecord, withReply } from './clock'
 import type { Formula } from './latex'
@@ -91,6 +91,7 @@ const interruptedCalls = new Set<string>()
 const formulas = atom({ plugin: 'prismantis', key: 'formulas' } as const, {})
 const latexDir = atom({ plugin: 'prismantis', key: 'dir' } as const, '')
 const unfolded = atom({ plugin: 'prismantis', key: 'unfolded' } as const, [] as string[])
+const agentCalls = atom({ plugin: 'prismantis', key: 'agentCalls' } as const, {} as Record<string, string>)
 
 const notesPicked = atom({ plugin: 'prismantis', key: 'notesPicked' } as const, {} as Record<string, string>)
 const notesFolds = atom({ plugin: 'prismantis', key: 'notesFolds' } as const, {} as Record<string, FoldState>)
@@ -617,7 +618,7 @@ const mathOfBlocks = async ($: EngineInterface, latex: LatexSession, surface: st
     return tex === null ? [] : [{ i, tex, key: formulaKey(latex.color, tex) }]
   })
   if (surface !== 'terminal' || maths.length === 0) return new Map()
-  void latexEngine($, latex)
+  if (!latex.engine) $.clock.after(0, () => void latexEngine($, latex))
   if (!latex.ready) return new Map()
   for (const { key } of maths) latex.wanted.add(key)
   const store = (await read($, formulas)) as Record<string, Formula>
@@ -920,7 +921,9 @@ const replyParts = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['re
 
 const foldsResult = (style: Style, tool: string, failed: boolean): boolean => style.toolResults === 'folded' && resultAside(style, tool) && !failed
 
-const foldsError = (style: Style, tool: string): boolean => (tool === 'Edit' || tool === 'Write') && style.editErrors === 'folded' && style.toolOutput !== 'quiet' && rowToggles(style)
+const isEdit = (tool: string): boolean => tool === 'Edit' || tool === 'Write'
+
+const foldsError = (style: Style, tool: string): boolean => isEdit(tool) && style.editErrors === 'folded' && style.toolOutput !== 'quiet' && rowToggles(style)
 
 const placeFace = ({ Text }: ReturnType<EngineInterface['ui']['resolve']>, style: Style, { text, mark }: MarkedFace): RenderElement => {
   switch (mark) {
@@ -1827,38 +1830,62 @@ const continuesRun = async ($: EngineInterface, runs: Map<string, boolean>, id: 
   return runs.get(id) === true
 }
 
-type TalkState = { hints: Map<string, TalkHint>; sends: Map<string, TalkKind>; agents: Map<string, string>; scan?: Promise<void> }
+type TalkState = { hints: Map<string, TalkHint>; sends: Map<string, TalkKind>; agents: Map<string, string>; scan: 'idle' | 'reading' | 'done'; warned: boolean }
+
+type Settled<T> = { settled: false } | { settled: true; value: T }
+
+const agentKeys = (type: string, ...keys: unknown[]): string[] => [type, ...keys].filter((key): key is string => typeof key === 'string' && key !== '')
 
 const noteAgent = (talk: TalkState, type: string, ...keys: unknown[]): void => {
-  for (const key of [type, ...keys]) if (typeof key === 'string' && key !== '') rememberBounded(talk.agents, key, type)
+  for (const key of agentKeys(type, ...keys)) rememberBounded(talk.agents, key, type)
 }
 
-const knownType = (talk: TalkState, keys: unknown[]): string | undefined => {
-  for (const key of keys) if (typeof key === 'string' && talk.agents.has(key)) return talk.agents.get(key)
+const typeAt = (keys: unknown[], typeOf: (key: string) => string | undefined): string | undefined => {
+  for (const key of keys) {
+    const type = typeof key === 'string' ? typeOf(key) : undefined
+    if (type !== undefined) return type
+  }
   return undefined
 }
 
-const scanAgentCalls = async ($: EngineInterface, talk: TalkState): Promise<void> => {
-  for (const message of await $.session.messages()) {
+const agentCallsIn = (messages: readonly SessionMessage[]): Record<string, string> => {
+  const found: Record<string, string> = {}
+  for (const message of messages) {
     for (const call of message.toolUses) {
       const type = delegatedType(call)
-      if (type !== undefined) noteAgent(talk, type, call.agentId)
+      if (type !== undefined) for (const key of agentKeys(type, call.agentId)) found[key] = type
     }
   }
+  return found
 }
 
-const scanOnce = ($: EngineInterface, talk: TalkState): Promise<void> => {
-  talk.scan ??= scanAgentCalls($, talk).catch((err: unknown) => {
-    talk.scan = undefined
-    throw err
-  })
-  return talk.scan
+const scanAgentCalls = async ($: EngineInterface, talk: TalkState): Promise<void> => {
+  const failure = await $.session.messages()
+    .then(messages => update($, agentCalls, known => ({ ...known, ...agentCallsIn(messages) })))
+    .then(() => null, reasonOf)
+  if (failure === null) {
+    talk.scan = 'done'
+    return
+  }
+  talk.scan = 'idle'
+  if (talk.warned) return
+  talk.warned = true
+  $.ui.toast(`prismantis could not read the transcript, so messages to and from subagents it does not know draw as Claude Code draws them until a read works: ${failure}`)
 }
 
-const agentTypeOf = async ($: EngineInterface, talk: TalkState, ...keys: unknown[]): Promise<string | undefined> => {
+const startScan = ($: EngineInterface, talk: TalkState): void => {
+  if (talk.scan !== 'idle') return
+  talk.scan = 'reading'
+  $.clock.after(0, () => void scanAgentCalls($, talk))
+}
+
+const agentTypeOf = async ($: EngineInterface, talk: TalkState, ...keys: unknown[]): Promise<Settled<string | undefined>> => {
   for (const agent of await $.agent.list()) noteAgent(talk, agent.type, agent.id, agent.name)
-  if (knownType(talk, keys) === undefined) await scanOnce($, talk)
-  return knownType(talk, keys)
+  const scanned = await read($, agentCalls)
+  const type = typeAt(keys, key => talk.agents.get(key)) ?? typeAt(keys, key => (Object.hasOwn(scanned, key) ? scanned[key] : undefined))
+  if (type !== undefined || talk.scan === 'done') return { settled: true, value: type }
+  startScan($, talk)
+  return { settled: false }
 }
 
 const launchOf = async ($: EngineInterface, cache: AgentColorCache, runs: Map<string, boolean>, talk: TalkState, style: Style, call: LaunchCall): Promise<RowHint | undefined> => {
@@ -1886,22 +1913,25 @@ const peerOf = async ($: EngineInterface, cache: AgentColorCache, talk: TalkStat
   if (sender === undefined) return undefined
   const kept = talk.hints.get(`msg:${key}`)
   if (kept) return kept
-  const hint = await talkHintOf($, cache, await agentTypeOf($, talk, sender), sender)
+  const lookup = await agentTypeOf($, talk, sender)
+  if (!lookup.settled) return undefined
+  const hint = await talkHintOf($, cache, lookup.value, sender)
   rememberBounded(talk.hints, `msg:${key}`, hint)
   return hint
 }
 
-const sendOf = async ($: EngineInterface, cache: AgentColorCache, talk: TalkState, style: Style, call: LaunchCall): Promise<TalkHint | undefined> => {
+const sendOf = async ($: EngineInterface, cache: AgentColorCache, talk: TalkState, style: Style, call: LaunchCall): Promise<Settled<TalkHint | undefined>> => {
   const to = record(call.input).to
-  if (style.toolStyle !== 'chat' || call.tool !== 'SendMessage' || typeof to !== 'string' || to === '') return undefined
+  if (style.toolStyle !== 'chat' || call.tool !== 'SendMessage' || typeof to !== 'string' || to === '') return { settled: true, value: undefined }
   const kept = talk.hints.get(`card:${call.tool_use_id}`)
-  if (kept) return kept
+  if (kept) return { settled: true, value: kept }
   const resumed = record(call.output).resumedAgentId
-  const type = await agentTypeOf($, talk, to, resumed)
-  const send = type === undefined && typeof resumed === 'string' ? unknownAgent : await talkHintOf($, cache, type, to)
+  const lookup = await agentTypeOf($, talk, to, resumed)
+  if (!lookup.settled) return lookup
+  const send = lookup.value === undefined && typeof resumed === 'string' ? unknownAgent : await talkHintOf($, cache, lookup.value, to)
   rememberBounded(talk.sends, call.tool_use_id, send.kind)
   if (call.output !== undefined) rememberBounded(talk.hints, `card:${call.tool_use_id}`, send)
-  return send
+  return { settled: true, value: send }
 }
 
 const talkToggle = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, id: string): Promise<RowToggle | undefined> => {
@@ -1913,6 +1943,13 @@ const rowLit = (id: string): RowToggle['lit'] => ({ scope: `row:${instanceKey(id
 
 const sendToggle = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, send: TalkHint | undefined, input: unknown, id: string): Promise<RowToggle | undefined> =>
   send !== undefined && sentMessage(input) !== undefined ? talkToggle($, el, `card:${id}`) : undefined
+
+const callToggle = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, call: ToolRow & { tool_use_id: string; isExpanded?: boolean }) => {
+  const foldable = isEdit(call.tool) && (!call.isErrored || foldsError(style, call.tool))
+  const folds = foldsResult(style, call.tool, callEnding(call) === 'failed') && !call.isExpanded && !call.isRunning && !readOnlyCalls.has(call.tool_use_id)
+  const look = folds ? RESULT_LOOK : foldLook(style, call.isErrored ? ' error' : ' diff')
+  return (foldable && rowToggles(style)) || folds ? folder($, el, await read($, unfolded))(`card:${call.tool_use_id}`, 0, 'rowfold', look) : null
+}
 
 type TalkAside = { tools: ReadonlyMap<string, string>; el: ReturnType<EngineInterface['ui']['resolve']>; style: Style; message: AsideMessage; columns: number | undefined; key: string }
 
@@ -1944,7 +1981,7 @@ export const register: Register = (on, options) => {
   const fit = (viewport?: { isFullscreen?: boolean }): Style => (terminal === 'apple-terminal' && viewport?.isFullscreen ? { ...style, shape: 'inverse' } : style)
   const agentColors: AgentColorCache = {}
   const launchRuns = new Map<string, boolean>()
-  const talk: TalkState = { hints: new Map(), sends: new Map(), agents: new Map() }
+  const talk: TalkState = { hints: new Map(), sends: new Map(), agents: new Map(), scan: 'idle', warned: false }
   let prompts = 0
   const latex: LatexSession = { style, color: ratexColor(style.theme.diagramText ?? style.theme.codeText ?? '#808080'), pending: new Set(), wanted: new Set(), batch: [], queue: Promise.resolve() }
   const picked: Picked = { theme: firstTheme, options, latex }
@@ -2088,23 +2125,20 @@ export const register: Register = (on, options) => {
       if (quiet && isReadOnlyCall(e.props.tool, e.props.input)) rememberCall(readOnlyCalls, e.props.tool_use_id)
       if (!expandedCalls.has(e.props.tool_use_id)) {
         const el = $.ui.resolve(e)
-        const edit = e.props.tool === 'Edit' || e.props.tool === 'Write'
-        const foldable = edit && (!e.props.isErrored || foldsError(style, e.props.tool))
-        const stats = edit && !e.props.isErrored && style.editRow === 'file' ? fileStats(e.props.output) : undefined
-        const folds = foldsResult(style, e.props.tool, callEnding(e.props) === 'failed') && !e.props.isExpanded && !e.props.isRunning && !readOnlyCalls.has(e.props.tool_use_id)
-        const look = folds ? RESULT_LOOK : foldLook(style, e.props.isErrored ? ' error' : ' diff')
-        const toggle = (foldable && rowToggles(style)) || folds ? folder($, el, await read($, unfolded))(`card:${e.props.tool_use_id}`, 0, 'rowfold', look) : null
-        const lit = rowLit(e.props.tool_use_id)
         const send = await sendOf($, agentColors, talk, style, e.props)
-        const row = (await sendToggle($, el, send, e.props.input, e.props.tool_use_id)) ?? (toggle?.around ? { around: toggle.around, lit } : undefined)
-        return renderToolRow(el, forSurface(fit(e.viewport), e.surface, await linkReach($, probes, style)), { ...e.props, ...(stats ? { stats } : {}), ...(await hintOf($, agentColors, launchRuns, talk, style, e.props, send)) }, e.viewport?.columns, row)
+        if (!send.settled) return next(e)
+        const stats = isEdit(e.props.tool) && !e.props.isErrored && style.editRow === 'file' ? fileStats(e.props.output) : undefined
+        const toggle = await callToggle($, el, style, e.props)
+        const lit = rowLit(e.props.tool_use_id)
+        const row = (await sendToggle($, el, send.value, e.props.input, e.props.tool_use_id)) ?? (toggle?.around ? { around: toggle.around, lit } : undefined)
+        return renderToolRow(el, forSurface(fit(e.viewport), e.surface, await linkReach($, probes, style)), { ...e.props, ...(stats ? { stats } : {}), ...(await hintOf($, agentColors, launchRuns, talk, style, e.props, send.value)) }, e.viewport?.columns, row)
       }
       const shell = e.props.tool === 'Bash' || e.props.tool === 'PowerShell'
       return shell && typeof e.props.output !== 'string' ? renderExpandedShell($.ui.resolve(e), fit(e.viewport), e.props, e.viewport?.columns) : next(e)
     })
     on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
       const cards = (): Style => ({ ...fit(e.viewport), pressPreview: e.surface === 'terminal' })
-      if ((e.props.tool === 'Edit' || e.props.tool === 'Write') && !e.props.isErrored) return (await fileCard($, $.ui.resolve(e), e.props.output, e.props.tool_use_id, style, probes, cards, e.viewport?.columns)) ?? next(e)
+      if (isEdit(e.props.tool) && !e.props.isErrored) return (await fileCard($, $.ui.resolve(e), e.props.output, e.props.tool_use_id, style, probes, cards, e.viewport?.columns)) ?? next(e)
       if (e.props.isErrored && foldsError(style, e.props.tool)) {
         const el = $.ui.resolve(e)
         const toggle = folder($, el, await read($, unfolded))(`card:${e.props.tool_use_id}`, 0, 'errorfold', foldLook(style, ' error'))
@@ -2176,6 +2210,7 @@ export const register: Register = (on, options) => {
     await seatPane($)
     terminal = await probe($, style, probes)
     void latexEngine($, latex)
+    if (style.toolStyle === 'chat') startScan($, talk)
     if (style.handoff) await registerTool($, handoffToolSpec(style), HANDOFF_TOOL, 'cards')
     if (style.steps) await registerTool($, STEPS_TOOL_SPEC, STEPS_TOOL, 'step cards')
     await settleOrphans($)
