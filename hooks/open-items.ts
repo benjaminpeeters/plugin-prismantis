@@ -1,6 +1,6 @@
 import type { EngineInterface, PromptOrigin, SessionMessage, SessionReceiveInput } from 'claude-code'
 
-import type { AnswerItem, CommandItem, OpenFound, OpenItem, OpenMarks, Removal, RunMark, ShellRun, TestItem, UnansweredItem } from '../types'
+import type { AnswerItem, CommandItem, OpenFound, OpenItem, OpenMarks, PinItem, Removal, RunMark, ShellRun, TestItem, UnansweredItem } from '../types'
 import { copyAllMark, copyMark, isCommand, runMark } from './cards'
 import { cardOf, toolHandoff } from './handoff'
 import { isSuccess, latestRun } from './runs'
@@ -66,7 +66,7 @@ const KEPT = 500
 
 const ASKED_KEPT = 50
 
-const collapse = (text: string): string => text.trim().replace(/\s+/g, ' ')
+export const collapse = (text: string): string => text.trim().replace(/\s+/g, ' ')
 
 const PARAGRAPHS = /\n[ \t]*\n/
 
@@ -137,9 +137,13 @@ const UNDO_KEPT = 200
 
 const pushed = (marks: OpenMarks, removal: Removal): OpenMarks['undo'] => [...marks.undo, removal].slice(-UNDO_KEPT)
 
-export const withDismissed = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks => ({ ...marks, dismissed: added(marks.dismissed, ids, KEPT), undo: pushed(marks, { kind: 'one', ids: [...ids], label }) })
+export const withRemoved = (marks: OpenMarks, removal: Removal, dismissed: readonly string[]): OpenMarks => ({ ...marks, dismissed: added(marks.dismissed, dismissed, KEPT), undo: pushed(marks, removal) })
 
-export const withClosedAll = (marks: OpenMarks, ids: readonly string[]): OpenMarks => ({ ...marks, dismissed: added(marks.dismissed, ids, KEPT), undo: pushed(marks, { kind: 'all', ids: [...ids] }) })
+export const withDismissed = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks => withRemoved(marks, { kind: 'one', ids: [...ids], label }, ids)
+
+export const withUnpinned = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks => withRemoved(marks, { kind: 'one', ids: [...ids], label }, [])
+
+export const withClosedAll = (marks: OpenMarks, ids: readonly string[], pins: readonly string[]): OpenMarks => withRemoved(marks, { kind: 'all', ids: [...ids] }, ids.filter(id => !pins.includes(id)))
 
 export const withRetired = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks => ({ ...marks, retired: added(marks.retired, ids, KEPT), undo: pushed(marks, { kind: 'one', ids: [...ids], label }) })
 
@@ -327,7 +331,9 @@ const bareLabel = (label: string): string => label.replace(/\.$/, '')
 const namesTest = (item: TestItem, name: string): boolean =>
   (item.label !== undefined && bareLabel(item.label) === bareLabel(name.trim())) || (item.title !== undefined && (same(item.title, name) || collapse(item.title).toLowerCase().startsWith(`${collapse(name).toLowerCase()}:`)))
 
-const names = (item: OpenItem, name: string): boolean => {
+export type BandItem = Exclude<OpenItem, PinItem>
+
+const names = (item: BandItem, name: string): boolean => {
   if (item.id === name.trim()) return true
   switch (item.kind) {
     case 'test':
@@ -340,9 +346,9 @@ const names = (item: OpenItem, name: string): boolean => {
   }
 }
 
-export const matchedItems = (items: readonly OpenItem[], name: string): OpenItem[] => items.filter(item => names(item, name))
+export const matchedItems = (items: readonly BandItem[], name: string): BandItem[] => items.filter(item => names(item, name))
 
-const itemLine = (item: OpenItem): string => {
+const itemLine = (item: BandItem): string => {
   switch (item.kind) {
     case 'test':
       return `test ${item.label ?? item.title ?? item.id}`
@@ -355,14 +361,16 @@ const itemLine = (item: OpenItem): string => {
   }
 }
 
-export const unknownItem = (name: string, open: readonly OpenItem[]): string =>
+export const unknownItem = (name: string, open: readonly BandItem[]): string =>
   `${name} names no open item of the band. ${open.length ? `Open items: ${open.map(itemLine).join('; ')}` : 'The band has no open item'}`
 
 export const RESOLVE_RESULT = 'Retired from the band above the prompt; the user sees it is gone.'
 
 export const ITEM_AT_ROW = 'prismantis.itemat'
 
-export const NOTHING_FOUND: OpenFound = { answers: [], unanswered: [], tests: [], commands: [], stamps: {} }
+export const NOTHING_FOUND: OpenFound = { answers: [], unanswered: [], tests: [], commands: [], pins: [], stamps: {} }
+
+export const FOUND_SHAPE = 'openFound-2'
 
 export type ItemStamp = { key: string; at: number }
 
@@ -379,9 +387,14 @@ export const stampsFrom = (rows: readonly SessionMessage[]): Record<string, numb
   return times
 }
 
-export const stampKey = (item: OpenItem): string => (item.kind === 'unanswered' ? item.id : item.target)
+export const stampKey = (item: Exclude<OpenItem, PinItem>): string => (item.kind === 'unanswered' ? item.id : item.target)
+
+const timeOfItem = (item: OpenItem, stamps: Readonly<Record<string, number>>): [string, number][] => {
+  if (item.kind === 'pin') return [[item.id, item.at]]
+  return stampKey(item) in stamps ? [[item.id, stamps[stampKey(item)]!]] : []
+}
 
 export const timesOfItems = (items: readonly OpenItem[], stamps: Readonly<Record<string, number>>): Record<string, number> =>
-  Object.fromEntries(items.flatMap(item => (stampKey(item) in stamps ? [[item.id, stamps[stampKey(item)]!]] : [])))
+  Object.fromEntries(items.flatMap(item => timeOfItem(item, stamps)))
 
 export const unansweredKey = (question: string): string => `q:${question}`

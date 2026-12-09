@@ -141,13 +141,14 @@ test("each kind's glyph takes its card's colour: Claude Code inputs the Claude o
   const style = resolveStyle(DEFAULTS)
   const t = style.theme
   expect(kindInks(style)).toEqual({ hex: { answer: t.emphasis, unanswered: t.diffRemoved, test: headingColor(t, 2), terminal: headingColor(t, 1) }, brand: 'claude' })
-  for (const row of rowsOf(view())) expect(leadSegments(style, row)[0]!.color).toBe(kindInk(style, row.kind))
+  const kindOf: Record<string, (typeof ITEM_KINDS)[number]> = { '?': 'answer', '!': 'unanswered', '#': 'test', '❯': 'claude', $: 'terminal' }
+  for (const row of rowsOf(view())) expect(leadSegments(row)[0]!.color).toBe(kindInk(style, kindOf[row.glyph]!))
 })
 
 test('mono draws every kind with no colour, and a light preset takes its own theme colours, not dark-theme ones', () => {
   const mono = resolveStyle({ ...DEFAULTS, theme: 'mono' })
   for (const kind of ITEM_KINDS) expect(kindInk(mono, kind)).toBeUndefined()
-  for (const row of rowsOf({ ...view(), style: mono } satisfies ItemsView)) expect(leadSegments(mono, row).every(seg => seg.color === undefined)).toBe(true)
+  for (const row of rowsOf({ ...view(), style: mono } satisfies ItemsView)) expect(leadSegments(row).every(seg => seg.color === undefined)).toBe(true)
   const light = resolveStyle({ ...DEFAULTS, theme: 'github-light' })
   expect(kindInk(light, 'claude')).toBe('claude')
   expect(kindInk(light, 'terminal')).toBe(headingColor(light.theme, 1))

@@ -1,11 +1,13 @@
 import { expect, test } from 'claude-code/testing'
 
 import { parse } from '../hooks/markdown'
+import { PIN_LABEL } from '../hooks/pins'
 import { PRESETS } from '../hooks/presets'
 import { MARK, width } from '../hooks/render'
 import { resolveStyle } from '../hooks/theme'
 import { clipboardEnv, startSession } from './clipboard-env'
 import { DEFAULTS } from './manifest-defaults'
+import { blockButtons } from './buttons'
 
 const TABLE = [
   '| Service | Regions | Version |',
@@ -239,7 +241,7 @@ test('code blocks, tables and quotes get a copy button, tables an art button, th
   })
   const text = `${TABLE}\n\n\`\`\`bash\nls -la\n\`\`\`\n\n> reply text\n\nplain paragraph`
   const ui = await $.ui.mount({ ...draw(text), surface: 'terminal' })
-  const buttons = await ui.findAll({ type: 'Button' })
+  const buttons = await blockButtons(ui)
   expect(buttons.length).toBe(5)
   expect(buttons.every(b => b.props.variant === "primary")).toBe(true)
   await ui.press({ key: 'copy1' })
@@ -272,7 +274,7 @@ for (const surface of SURFACES) test(`copyButtonStyle hover hides every copy but
   })
   const ui = await $.ui.mount({ ...draw(COPY_SAMPLE), surface })
   const tree = (await ui.drawn()) as DrawnNode
-  expect(await ui.findAll({ type: 'Button' })).toHaveLength(5)
+  expect(await blockButtons(ui)).toHaveLength(5)
   expect(await floatingCopies(ui)).toEqual(['⧉ md ⧉ art', '⧉ copy', '⧉ copy', '⧉ copy reply'])
   expect(reveals(tree).flatMap(({ node }) => withParents(node).filter(({ node: n }) => n.type === 'Button'))).toHaveLength(5)
   for (const { node } of reveals(tree)) {
@@ -381,7 +383,7 @@ test('copyButtonStyle hover drops trailing buttons a narrow terminal has no room
 
 test('copyButtonStyle inline, the default, keeps every copy button in the flow', async $ => {
   const ui = await $.ui.mount({ ...draw(COPY_SAMPLE), surface: 'terminal' })
-  expect(await ui.findAll({ type: 'Button' })).toHaveLength(5)
+  expect(await blockButtons(ui)).toHaveLength(5)
   expect(await floatingCopies(ui)).toHaveLength(0)
   await ui.unmount()
 })
@@ -392,9 +394,10 @@ test('copyButtonStyle hover draws inline on mobile, which has no pointer', { opt
   await ui.unmount()
 })
 
-test('copyButtons off draws no buttons', { options: { copyButtons: false } }, async $ => {
+test('copyButtons off draws no copy buttons; the reply icon stays a pin button', { options: { copyButtons: false } }, async $ => {
   const ui = await $.ui.mount({ ...draw(`${TABLE}\n\n\`\`\`bash\nls\n\`\`\``), surface: 'terminal' })
-  expect(await ui.findAll({ type: 'Button' })).toHaveLength(0)
+  expect(await blockButtons(ui)).toHaveLength(0)
+  expect((await ui.findAll({ type: 'Button' })).map(button => button.props.label)).toEqual([PIN_LABEL])
   await ui.unmount()
 })
 
@@ -405,7 +408,7 @@ test('lists copy as markdown', async ($, on) => {
     return { value: { isCopied: true as const } }
   })
   const ui = await $.ui.mount({ ...draw('1. Build\n2. Ship\n   - canary'), surface: 'terminal' })
-  const [button] = await ui.findAll({ type: 'Button' })
+  const [button] = await blockButtons(ui)
   await ui.press({ key: button!.key! })
   expect(copied).toEqual(['1. Build\n2. Ship\n   - canary'])
   await ui.unmount()
@@ -418,7 +421,7 @@ test('diagrams offer two copies: mermaid source and drawn art', async ($, on) =>
     return { value: { isCopied: true as const } }
   })
   const ui = await $.ui.mount({ ...draw(FLOW), surface: 'terminal' })
-  const buttons = await ui.findAll({ type: 'Button' })
+  const buttons = await blockButtons(ui)
   expect(buttons.map(b => b.props.label)).toEqual(['⧉ source', '⧉ art', '⧉ copy reply'])
   for (const b of buttons) await ui.press({ key: b.key! })
   expect(copied[0]).toBe('graph LR\nA[User] --> B[Gateway]')

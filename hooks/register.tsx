@@ -31,8 +31,11 @@ import type { BandActions, BandCommand, BandPress, BandView } from './trial-band
 import { BAND_KEYS, bandKey, drawTrialForm, missingTrial, stepRing } from './trial-band'
 import type { FormRows, ItemActs, ItemRow, ItemsView } from './open-band'
 import { FOLDED_ROWS, HEAD_ONLY_ROWS, answerPrompt, drawAnswerMark, drawOpenBand, reminderPrompt, withoutLead } from './open-band'
-import type { Asks, Done, ItemStamp } from './open-items'
-import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, ITEM_AT_ROW, NOTHING_FOUND, NO_MARKS, NO_QUESTION_WAITING, OPEN_SHAPE, RECEIVED_ROW, RESOLVE_RESULT, RESOLVE_TOOL, RESOLVE_TOOL_SPEC, allWaiting, answersFrom, receivedFrom, receivedRow, broughtBack, closedIds, matchedItems, openTests, questionNote, questionsIn, stampsFrom, timesOfItems, toggledMore, toolAnswer, unansweredKey, toolResolve, unknownItem, commandItems, isHandled, isSentForUser, isTypedByUser, withAsked, withQuestionNote, withClosedAll, withCopied, withDismissed, withRetired } from './open-items'
+import type { Asks, BandItem, Done, ItemStamp } from './open-items'
+import type { PinEvent } from './pins'
+import type { PinItem } from '../types'
+import { PIN_ROW, drawReplyIcon, isPinOpen, pinOf, pinOff, pinnedAgain, pinnedReplies, pinsFrom, replyInk } from './pins'
+import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, FOUND_SHAPE, ITEM_AT_ROW, NOTHING_FOUND, NO_MARKS, NO_QUESTION_WAITING, OPEN_SHAPE, RECEIVED_ROW, RESOLVE_RESULT, RESOLVE_TOOL, RESOLVE_TOOL_SPEC, allWaiting, answersFrom, receivedFrom, receivedRow, broughtBack, closedIds, matchedItems, openTests, questionNote, questionsIn, stampsFrom, timesOfItems, toggledMore, toolAnswer, unansweredKey, toolResolve, unknownItem, commandItems, isHandled, isSentForUser, isTypedByUser, withAsked, withQuestionNote, withClosedAll, withCopied, withDismissed, withRetired, withUnpinned } from './open-items'
 import { NO_FLOW, closeWindow, continuesAt, endStep, markFlow, isStep, nextMarkOnly, openWindow, stepTexts, toolInWindow, withFlow } from './turns'
 import { renderLine } from './render-log'
 import type { Entry, NotesView, Release } from './notes'
@@ -107,7 +110,9 @@ const trialPicks = atom({ plugin: 'prismantis', key: 'trialPicks' } as const, {}
 
 const openMarks = atom({ plugin: 'prismantis', key: 'openMarks' } as const, NO_MARKS, { shape: OPEN_SHAPE })
 
-const openFound = atom({ plugin: 'prismantis', key: 'openFound' } as const, NOTHING_FOUND)
+const openFound = atom({ plugin: 'prismantis', key: 'openFound' } as const, NOTHING_FOUND, { shape: FOUND_SHAPE })
+
+const pinnedIds = atom({ plugin: 'prismantis', key: 'pinnedIds' } as const, [] as string[])
 
 const picksOf = (trials: TrialState): RunPicks => Object.fromEntries(trials.runs.map(r => [String(r.run), r.picks]))
 
@@ -231,6 +236,15 @@ const askButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['res
 const replyGlyph = (style: Style, row: { first: boolean; continued: boolean; isSummary: boolean }): string => {
   if (!row.first || row.continued) return ' '
   return row.isSummary ? style.thinkingIcon : style.replyIcon
+}
+
+type ReplyHead = { requestId: string; text: string; first: boolean; continued: boolean; isSummary: boolean }
+
+const replyGutter = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, head: ReplyHead): Promise<RenderElement> => {
+  if (!head.first || head.continued || head.isSummary) return <el.Text color={replyInk(style)}>{replyGlyph(style, head)}</el.Text>
+  const pinned = (await read($, pinnedIds)).includes(head.requestId)
+  const press = () => void pressPin($, style, head.requestId, head.text).catch((err: unknown) => $.ui.toast(`Could not ${pinned ? 'unpin' : 'pin'} this reply: ${reasonOf(err)}`))
+  return drawReplyIcon({ el, style, pinned, press })
 }
 
 type ShellLive = { streams: Map<string, () => void>; stopping: Set<string>; ticker: { cancel: () => void } | null; focused: Set<string> }
@@ -1252,12 +1266,39 @@ const changeMarks = ($: EngineInterface, change: (marks: OpenMarks) => OpenMarks
 
 const noteCopied = ($: EngineInterface, key: string) => changeMarks($, marks => withCopied(marks, key))
 
-const openActs = ($: EngineInterface, fullscreen: boolean | undefined): ItemActs => ({
+const unpinRows = async ($: EngineInterface, style: Style, rows: readonly ItemRow[]): Promise<void> => {
+  const ids = pinIds(rows)
+  if (!ids.length) return
+  const at = await $.clock.now()
+  for (const pin of (await readPins($)).filter(pin => ids.includes(pin.id))) await appendPin($, pinOff(pin.target, at))
+  await notePins($, await readPins($))
+  await findOpen($, style)
+}
+
+const bringBackLast = async ($: EngineInterface, style: Style): Promise<void> => {
+  const last = (await read($, openMarks)).undo.at(-1)
+  await update($, openMarks, broughtBack)
+  if (last === undefined) return
+  const again = pinnedAgain(await readPinRows($), last.ids, await $.clock.now())
+  if (!again.length) return
+  for (const pin of again) await appendPin($, pin)
+  await notePins($, await readPins($))
+  await findOpen($, style)
+}
+
+const pinIds = (rows: readonly ItemRow[]): string[] => rows.flatMap(row => (row.noun === 'reply' ? row.ids : []))
+
+const closeRows = ($: EngineInterface, style: Style, rows: readonly ItemRow[], change: (marks: OpenMarks) => OpenMarks) => {
+  changeMarks($, change)
+  void unpinRows($, style, rows).catch((err: unknown) => $.ui.toast(`Could not unpin the closed replies: ${reasonOf(err)}`))
+}
+
+const openActs = ($: EngineInterface, style: Style, fullscreen: boolean | undefined): ItemActs => ({
   jump: row => void jumpTo($, row, fullscreen),
-  dismiss: row => changeMarks($, marks => withDismissed(marks, row.ids, row.label)),
-  closeAll: rows => changeMarks($, marks => withClosedAll(marks, rows.flatMap(row => row.ids))),
+  dismiss: row => closeRows($, style, [row], marks => (row.noun === 'reply' ? withUnpinned : withDismissed)(marks, row.ids, row.label)),
+  closeAll: rows => closeRows($, style, rows, marks => withClosedAll(marks, rows.flatMap(row => row.ids), pinIds(rows))),
   more: () => changeMarks($, toggledMore),
-  bringBack: () => changeMarks($, broughtBack),
+  bringBack: () => void bringBackLast($, style).catch((err: unknown) => $.ui.toast(`Could not bring back the last removal: ${reasonOf(err)}`)),
 })
 
 const bandClock = (style: Style, now: number) => (at: number) => clockText(at, now, style.clock === 'off' ? '24h' : style.clock)
@@ -1302,6 +1343,32 @@ const readStamps = async ($: EngineInterface): Promise<Record<string, number>> =
   return stampsFrom(rows)
 }
 
+const readPinRows = async ($: EngineInterface) => {
+  const rows = await $.session.messages({ name: PIN_ROW })
+  if (!Array.isArray(rows)) throw new Error(`prismantis: the pinned replies could not be read from the session: ${rows.deny}`)
+  return rows
+}
+
+const readPins = async ($: EngineInterface) => pinsFrom(await readPinRows($))
+
+const notePins = async ($: EngineInterface, pins: readonly PinItem[]): Promise<void> => {
+  const ids = pinnedReplies(pins)
+  if (JSON.stringify(ids) !== JSON.stringify(await read($, pinnedIds))) await update($, pinnedIds, () => ids)
+}
+
+const appendPin = async ($: EngineInterface, data: PinEvent): Promise<void> => {
+  const kept = await $.session.append({ message: { type: 'system', name: 'prismantis.pin' satisfies typeof PIN_ROW, content: [], data } })
+  if (kept.deny !== undefined) throw new Error(`prismantis: the ${data.on ? 'pin' : 'unpin'} of reply ${data.reply} was not kept in the session: ${kept.deny}`)
+}
+
+const pressPin = async ($: EngineInterface, style: Style, reply: string, text: string): Promise<void> => {
+  const open = isPinOpen(await readPins($), reply)
+  const at = await $.clock.now()
+  await appendPin($, open ? pinOff(reply, at) : pinOf(reply, text, at))
+  await notePins($, await readPins($))
+  await findOpen($, style)
+}
+
 const readAsks = async ($: EngineInterface, stamps: Readonly<Record<string, number>>): Promise<Asks> => {
   const rows = await $.session.messages({ name: RECEIVED_ROW })
   if (!Array.isArray(rows)) throw new Error(`prismantis: the ?? questions sent to this session could not be read from it: ${rows.deny}`)
@@ -1317,9 +1384,11 @@ const findOpen = async ($: EngineInterface, style: Style): Promise<void> => {
     ...answersFrom(messages, await readAsks($, stamps)),
     tests: style.steps ? openTests(messages, STEPS_TOOL, TRIAL_SPECS.map(t => ({ name: t.name, title: t.title }))) : [],
     commands: style.handoff ? allWaiting(messages, HANDOFF_TOOL).flatMap(commandItems) : [],
+    pins: await readPins($),
     stamps,
   }
   await update($, openFound, () => found)
+  await notePins($, found.pins)
 }
 
 const settleTurn = async ($: EngineInterface, style: Style, markOnly: Map<string, boolean>, turn: { turnId: string; agentId?: string | undefined }): Promise<void> => {
@@ -1333,14 +1402,14 @@ const questionWaits = async ($: EngineInterface, ignoreCall: string | undefined)
 const openItemsOf = async ($: EngineInterface, found: OpenFound, working: boolean): Promise<OpenItem[]> => {
   const marks = await read($, openMarks)
   const done = await doneMarks($)
-  return [...found.answers, ...(working ? [] : found.unanswered), ...found.tests, ...found.commands.filter(item => !isHandled(item, marks, done))]
+  return [...found.answers, ...(working ? [] : found.unanswered), ...found.tests, ...found.commands.filter(item => !isHandled(item, marks, done)), ...found.pins]
 }
 
 const resolveItem = async ($: EngineInterface, input: Record<string, unknown>) => {
   const parsed = toolResolve(input)
   if (!parsed.ok) return { deny: refusal('resolve', parsed.problems) }
   const closed = closedIds(await read($, openMarks))
-  const open = (await openItemsOf($, await read($, openFound), false)).filter(item => !closed.includes(item.id))
+  const open = (await openItemsOf($, await read($, openFound), false)).filter((item): item is BandItem => item.kind !== 'pin' && !closed.includes(item.id))
   const found = matchedItems(open, parsed.resolve.item)
   if (!found.length) return { deny: refusal('resolve', [unknownItem(parsed.resolve.item, open)]) }
   await update($, openMarks, marks => withRetired(marks, found.map(item => item.id), parsed.resolve.item))
@@ -1365,7 +1434,7 @@ const openBand = async ($: EngineInterface, shown: BandShown): Promise<OpenBand>
   const found = await read($, openFound)
   const items = await openItemsOf($, found, shown.working)
   const open = { closed: closedIds(marks), undo: marks.undo, more: marks.more }
-  const act = openActs($, shown.fullscreen)
+  const act = openActs($, shown.style, shown.fullscreen)
   return { view: { el: shown.el, style: shown.style, items, times: timesOfItems(items, found.stamps), clock: bandClock(shown.style, now), now, open, formRows, columns: shown.columns, rows: shown.rows, act, focus: focus?.site === 'band' ? focus.key : null }, form }
 }
 
@@ -2509,7 +2578,7 @@ export const register: Register = (on, options) => {
     const blocks = parseCached(e.props.text)
     if (blocks.length === 0) return next(e)
     const el = $.ui.resolve(e)
-    const { Box, Text } = el
+    const { Box } = el
     const narration = style.toolStyle === 'tree-bold' && blocks.length === 1 && blocks[0]!.kind === 'paragraph'
     const reach = await linkReach($, probes, style)
     const open = await read($, unfolded)
@@ -2528,10 +2597,11 @@ export const register: Register = (on, options) => {
     const drawn: Style = { ...surfaceStyle, ...(narration ? { narration } : {}), ...(isStepped && isSummary ? { dimProse: true } : {}) }
     const notes = { id: e.requestId, press: reach.marks, wholeReply: blocks, runs: await read($, handoffRuns), shell: await readShell($) }
     const tail = rest === null || rest.length === 0 ? null : await drawRest($, el, latex, probes, drawn, e.surface, { blocks: rest, columns, reply, open, notes })
+    const gutter = await replyGutter($, el, style, { requestId: e.requestId, text: e.props.text, first: e.props.isFirstOfReply, continued, isSummary })
     const message = (
       <Box key="msg" flexDirection="row">
         <Box width={2} flexShrink={0}>
-          <Text color={style.theme.replyBullet ?? style.theme.accent}>{replyGlyph(style, { first: e.props.isFirstOfReply, continued, isSummary })}</Text>
+          {gutter}
         </Box>
         <Box flexDirection="column" rowGap={1} flexGrow={1}>
           {[...drawMarkdown($, el, drawn, body, columns, math, pictures, tail === null ? reply : undefined, open, notes), toggle?.element ?? null, tail]}

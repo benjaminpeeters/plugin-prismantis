@@ -2,8 +2,9 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { ItemKind } from './cards'
 import { PROMPT, kindInk } from './cards'
-import type { AnswerItem, CommandItem, OpenItem, Removal, TestItem, UnansweredItem } from '../types'
+import type { AnswerItem, CommandItem, OpenItem, PinItem, Removal, TestItem, UnansweredItem } from '../types'
 import { firstSentence, trackedParagraph } from './open-items'
+import { PIN_GLYPH, pinInk } from './pins'
 import { fitText, tap, width } from './render'
 import type { OpenItemsTime, Style } from './theme'
 import { inksOf } from './trial-band'
@@ -12,9 +13,9 @@ export type OpenView = { closed: readonly string[]; undo: readonly Removal[]; mo
 
 type Segment = { text: string; bold?: boolean; dim?: boolean; color?: string }
 
-type Noun = 'answer' | 'card' | 'question' | 'set'
+type Noun = 'answer' | 'card' | 'question' | 'set' | 'reply'
 
-type RowBase = { key: string; label: string; ids: string[]; glyph: string; kind: ItemKind; time: number | undefined; pieces: Segment[] }
+type RowBase = { key: string; label: string; ids: string[]; glyph: string; ink: string | undefined; time: number | undefined; pieces: Segment[] }
 
 export type ItemRow = (RowBase & { noun: 'question'; target: undefined }) | (RowBase & { noun: Exclude<Noun, 'question'>; target: string })
 
@@ -67,15 +68,15 @@ const answerRow = (item: AnswerItem, times: Times, style: Style): ItemRow => ({
   ids: [item.id],
   label: item.question,
   glyph: ANSWER_GLYPH,
-  kind: 'answer',
+  ink: kindInk(style, 'answer'),
   time: times[item.id],
   pieces: [questionSegment(style, firstSentence(item.question)), questionSegment(style, ' → '), { text: item.summary }],
   target: item.target,
 })
 
-const unansweredRow = (item: UnansweredItem, times: Times): ItemRow => ({ noun: 'question', key: item.id, label: item.question, ids: [item.id], glyph: '!', kind: 'unanswered', time: times[item.id], pieces: [{ text: 'unanswered: ', dim: true }, { text: firstSentence(item.question) }], target: undefined })
+const unansweredRow = (item: UnansweredItem, times: Times, style: Style): ItemRow => ({ noun: 'question', key: item.id, label: item.question, ids: [item.id], glyph: '!', ink: kindInk(style, 'unanswered'), time: times[item.id], pieces: [{ text: 'unanswered: ', dim: true }, { text: firstSentence(item.question) }], target: undefined })
 
-const testRow = (item: TestItem, times: Times): ItemRow => ({ noun: 'set', key: item.id, label: item.name, ids: [item.id], glyph: '#', kind: 'test', time: times[item.id], pieces: [{ text: item.name }], target: item.target })
+const testRow = (item: TestItem, times: Times, style: Style): ItemRow => ({ noun: 'set', key: item.id, label: item.name, ids: [item.id], glyph: '#', ink: kindInk(style, 'test'), time: times[item.id], pieces: [{ text: item.name }], target: item.target })
 
 const firstLine = (command: string): string => {
   const rows = command.split('\n')
@@ -84,38 +85,42 @@ const firstLine = (command: string): string => {
 
 const shellKind = (item: CommandItem): ItemKind => (item.shell === 'claude' ? 'claude' : 'terminal')
 
-const commandRow = (item: CommandItem, times: Times): ItemRow => ({
+const commandRow = (item: CommandItem, times: Times, style: Style): ItemRow => ({
   noun: 'card',
   key: item.id,
   label: firstLine(item.command),
   ids: [item.id],
   glyph: PROMPT[item.shell],
-  kind: shellKind(item),
+  ink: kindInk(style, shellKind(item)),
   time: times[item.id],
   pieces: [{ text: firstLine(item.command) }],
   target: item.target,
 })
 
-const rowOf = (item: OpenItem, times: Times, style: Style): ItemRow => {
+const pinRow = (item: PinItem, times: Times, style: Style): ItemRow => ({ noun: 'reply', key: item.id, label: item.line, ids: [item.id], glyph: PIN_GLYPH, ink: pinInk(style), time: times[item.id], pieces: [{ text: item.line }], target: item.target })
+
+const rowOf = (v: ItemsView, item: OpenItem): ItemRow => {
   switch (item.kind) {
     case 'answer':
-      return answerRow(item, times, style)
+      return answerRow(item, v.times, v.style)
     case 'unanswered':
-      return unansweredRow(item, times)
+      return unansweredRow(item, v.times, v.style)
     case 'test':
-      return testRow(item, times)
+      return testRow(item, v.times, v.style)
     case 'command':
-      return commandRow(item, times)
+      return commandRow(item, v.times, v.style)
+    case 'pin':
+      return pinRow(item, v.times, v.style)
   }
 }
 
-const KIND_ORDER: readonly OpenItem['kind'][] = ['answer', 'unanswered', 'test', 'command']
+const KIND_ORDER: readonly OpenItem['kind'][] = ['answer', 'unanswered', 'test', 'command', 'pin']
 
 const byTime = (a: ItemRow, b: ItemRow): number => (b.time ?? -Infinity) - (a.time ?? -Infinity)
 
 export const rowsOf = (v: ItemsView): ItemRow[] =>
   KIND_ORDER.flatMap(kind => v.items.filter(item => item.kind === kind && !v.open.closed.includes(item.id)))
-    .map(item => rowOf(item, v.times, v.style))
+    .map(item => rowOf(v, item))
     .sort(byTime)
 
 export const FOLDED_ROWS = 10
@@ -134,10 +139,17 @@ export const foldRows = (rows: readonly ItemRow[], more: boolean, limit = FOLDED
 
 export const foldRow = (hidden: readonly ItemRow[]): FoldLine => ({ noun: 'fold', key: 'fold', count: hidden.length })
 
-const JUMP_TARGET: Record<Exclude<Noun, 'question'>, string> = { answer: 'answer', card: "command's card", set: "test's first card" }
+const JUMP_TARGET: Record<Exclude<Noun, 'question'>, string> = { answer: 'answer', card: "command's card", set: "test's first card", reply: 'pinned reply' }
+
+export const UNPIN_ROW_LABEL = 'unpin this reply: remove it from the band'
+
+const dismissLabel = (row: ItemRow): string => {
+  if (row.noun === 'reply') return UNPIN_ROW_LABEL
+  return row.ids.length > 1 ? `remove these ${row.ids.length} items from the band` : 'remove this item from the band'
+}
 
 const dismissButton = (v: ItemsView, row: ItemRow): RenderElement => (
-  <v.el.Button key={`open.dismiss.${row.key}`} plain label={row.ids.length > 1 ? `remove these ${row.ids.length} items from the band` : 'remove this item from the band'} onPress={() => v.act.dismiss(row)}>
+  <v.el.Button key={`open.dismiss.${row.key}`} plain label={dismissLabel(row)} onPress={() => v.act.dismiss(row)}>
     <v.el.Text dimColor>{tap('×')}</v.el.Text>
   </v.el.Button>
 )
@@ -191,11 +203,11 @@ export const DISMISS_CELLS = 3
 
 export const foldSegments = (v: ItemsView, fold: FoldLine): Segment[] => [{ text: `[ ${v.open.more ? '−' : '+'}${fold.count} older ]`, bold: true }]
 
-export const leadSegments = (style: Style, row: ItemRow): Segment[] => [{ text: `${row.glyph} `, bold: true, color: kindInk(style, row.kind) }]
+export const leadSegments = (row: ItemRow): Segment[] => [{ text: `${row.glyph} `, bold: true, color: row.ink }]
 
 const leftSegments = (v: ItemsView, line: BandLine, timeCell: number): Segment[] => {
   if (line.noun === 'fold') return foldSegments(v, line)
-  const lead = leadSegments(v.style, line)
+  const lead = leadSegments(line)
   if (timeOf(v) === 'right') return [...lead, ...line.pieces]
   return [...lead, timeSegment(v, line, `${timeLabel(v, line.time).padEnd(timeCell)} `), ...line.pieces]
 }

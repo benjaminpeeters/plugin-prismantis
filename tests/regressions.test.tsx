@@ -13,6 +13,7 @@ import { resolveStyle } from '../hooks/theme'
 import { claudeAt, linksHttp } from './claude-version'
 import { clipboardEnv, recordCopies, recordToasts } from './clipboard-env'
 import { DEFAULTS } from './manifest-defaults'
+import { blockButtons } from './buttons'
 
 const hl = { numbers: true, paths: true }
 
@@ -122,7 +123,7 @@ test('copying a list returns its exact markdown', async ($, on) => {
   const copied = stubClipboard(on)
   const source = '- **bold** item\n  - `code` child'
   const ui = await $.ui.mount(mount(source))
-  const [button] = await ui.findAll({ type: 'Button' })
+  const [button] = await blockButtons(ui)
   await ui.press({ key: button!.key! })
   expect(copied).toEqual([source])
   await ui.unmount()
@@ -221,7 +222,7 @@ test('an edge label after a space still draws both nodes', async $ => {
 test('copying a quote returns its text without the > markers', async ($, on) => {
   const copied = stubClipboard(on)
   const ui = await $.ui.mount(mount('> built a mod\n> with **colors**'))
-  const [button] = await ui.findAll({ type: 'Button' })
+  const [button] = await blockButtons(ui)
   await ui.press({ key: button!.key! })
   expect(copied).toEqual(['built a mod\nwith **colors**'])
   await ui.unmount()
@@ -254,7 +255,7 @@ test('a GitHub alert draws its title and body, and copies without the > markers'
   const ui = await $.ui.mount(mount('> [!WARNING]\n> disk is almost full'))
   expect(await ui.find({ type: 'Text', text: /^Warning$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^disk is almost full$/ })).toBeDefined()
-  const [button] = await ui.findAll({ type: 'Button' })
+  const [button] = await blockButtons(ui)
   await ui.press({ key: button!.key! })
   expect(copied).toEqual(['[!WARNING]\ndisk is almost full'])
   await ui.unmount()
@@ -381,6 +382,8 @@ test('the help screen shows every element prismantis draws', async () => {
   expect(showcaseText([])).toContain('or the × at the end of the run\'s line in the band, back')
   expect(showcaseText([])).toContain('each place in a color of its own, never a color a kind uses')
   expect(helpText([])).toContain('End a paragraph with ?? (in a prompt or a trial band\'s note) and the band above the prompt keeps Claude\'s answer to it')
+  expect(helpText([])).toContain('A click on the reply icon left of a reply pins it to that band, to jump back to it later.')
+  expect(showcaseText([])).toContain("A click on the reply icon left of any reply pins it: the icon turns into a \u{F0403} pin in the heading 4 colour, and the band gets a \u{F0403} row reading the reply's first line that jumps back to it; a second click on the icon, or the row's ×, unpins it.")
   expect(showcaseText([])).toContain('what does not fit folds under one [ +N older ] chip at the bottom that shows the older items on a press')
   expect(showcaseText([])).toContain('close all to dismiss every row at once, which one ↺ brings back together')
   expect(showcaseText([])).toContain('each with the time since Claude handed it at its right end (`openItemsTime` puts it before the text')
@@ -539,7 +542,7 @@ test('drawn replies add no emoji-capable glyphs', async $ => {
 test('a table art button copies boxed text ready for Slack', async ($, on) => {
   const copied = stubClipboard(on)
   const ui = await $.ui.mount(mount('| Queue | Sent |\n|---|--:|\n| tasks-east | 24 |\n| west | 0 |'))
-  const art = (await ui.findAll({ type: 'Button' }))[1]
+  const art = (await blockButtons(ui))[1]
   await ui.press({ key: art!.key! })
   expect(copied).toEqual([[
     '```',
@@ -595,7 +598,7 @@ test('copy reply copies the whole reply as written, Hebrew in reading order', { 
   const copied = stubClipboard(on)
   const text = 'שלום חברים, זו הדגמה של prismantis.\n\n| a | b |\n|---|---|\n| 1 | 2 |'
   const ui = await $.ui.mount(mount(text))
-  const reply = (await ui.findAll({ type: 'Button' })).find(b => b.props.label === '⧉ copy reply')
+  const reply = (await blockButtons(ui)).find(b => b.props.label === '⧉ copy reply')
   await ui.press({ key: reply!.key! })
   expect(copied).toEqual([text])
   await ui.unmount()
@@ -603,7 +606,7 @@ test('copy reply copies the whole reply as written, Hebrew in reading order', { 
 
 test('a one-paragraph English block gets no copy reply button', async $ => {
   const ui = await $.ui.mount(mount('Checking the tests next.'))
-  expect((await ui.findAll({ type: 'Button' })).some(b => b.props.label === '⧉ copy reply')).toBe(false)
+  expect((await blockButtons(ui)).some(b => b.props.label === '⧉ copy reply')).toBe(false)
   await ui.unmount()
 })
 
@@ -1049,7 +1052,7 @@ test('copy reply copies paths as written', async ($, on) => {
   const copied = recordCopies(on)
   if (!(await linksHttp($.ui.mount(mount('[/x](file:///x)'))))) return
   const ui = await $.ui.mount(mount(PATHS))
-  const reply = (await ui.findAll({ type: 'Button' })).find(b => b.props.label === '⧉ copy reply')
+  const reply = (await blockButtons(ui)).find(b => b.props.label === '⧉ copy reply')
   await ui.press({ key: reply!.key! })
   expect(copied).toEqual([PATHS])
   await ui.unmount()
@@ -1291,7 +1294,7 @@ test('copying a table keeps its links as written', async ($, on) => {
   const copied = stubClipboard(on)
   const source = '| who | site |\n|---|---|\n| [mail](mailto:someone@example.com) | [docs](https://example.com) |'
   const ui = await $.ui.mount(mount(source))
-  const button = (await ui.findAll({ type: 'Button' })).find(b => b.props.label === '⧉ md')
+  const button = (await blockButtons(ui)).find(b => b.props.label === '⧉ md')
   await ui.press({ key: button!.key! })
   expect(copied).toEqual([source])
   await ui.unmount()
@@ -1951,7 +1954,7 @@ for (const surface of ['terminal', 'desktop'] as const) test(`a quote keeps its 
   expect((await ui.find({ type: 'Text', text: /^RoutableServiceNames$/ }))?.props).toMatchObject({ bold: true, color: t.strong })
   expect((await ui.find({ type: 'Text', text: /^dispatcher\.py$/ }))?.props.color).toBe(t.inlineCode)
   expect(Math.max(...(await barLines(ui))) >= 10).toBe(true)
-  const buttons = await ui.findAll({ type: 'Button' })
+  const buttons = await blockButtons(ui)
   expect(buttons.map(b => b.props.label)).toEqual(['⧉ copy'])
   await ui.press({ key: buttons[0]!.key! })
   expect(copied).toEqual([DRAFT.split('\n').map(line => line.replace(/^>\s?/, '')).join('\n')])
@@ -1975,7 +1978,7 @@ for (const surface of ['terminal', 'desktop'] as const) test(`an alert keeps a l
   expect(await ui.findAll({ type: 'Text', text: /^• $/ })).toHaveLength(2)
   for (const text of [/^run the tests$/, /^update the CHANGELOG$/]) expect(await ui.find({ type: 'Text', text })).toBeDefined()
   expect((await ui.findAll({ type: 'Box' })).find(b => b.props.borderStyle === 'round')?.text).toContain('update the CHANGELOG')
-  const buttons = await ui.findAll({ type: 'Button' })
+  const buttons = await blockButtons(ui)
   expect(buttons.map(b => b.props.label)).toEqual(['⧉ copy'])
   await ui.press({ key: buttons[0]!.key! })
   expect(copied).toEqual(['[!NOTE]\nBefore you merge:\n- run the tests\n- update the CHANGELOG'])
@@ -1994,7 +1997,7 @@ for (const surface of ['terminal', 'desktop'] as const) test(`a code block and a
   expect((await ui.find({ type: 'Text', text: /^Check$/ }))?.props.color).toBe(t.tableHeader)
   const edge = await ui.find({ type: 'Text', text: /^┌[─┬]+┐$/ })
   expect(width('│ ') + width(edge!.text) + 2 + width('[ ⧉ copy ]') <= 60 - 4).toBe(true)
-  const labels = (await ui.findAll({ type: 'Button' })).map(b => b.props.label)
+  const labels = (await blockButtons(ui)).map(b => b.props.label)
   expect(labels.filter(l => l === '⧉ copy')).toHaveLength(2)
   expect(labels.filter(l => l === '⧉ md')).toHaveLength(1)
   await ui.press({ key: 'b1.copy1' })

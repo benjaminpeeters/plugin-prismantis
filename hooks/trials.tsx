@@ -355,6 +355,11 @@ export const DECIDED: readonly Decision[] = checkedDecisions([
   { feature: 'stepcards', variable: 'openLine', pick: 'flat', decided: '2026-12-08' },
   { feature: 'stepcards', variable: 'markAlign', pick: 'now', decided: '2026-12-08' },
   { feature: 'stepcards', variable: 'openInk', pick: 'flag', decided: '2026-12-08' },
+  { feature: 'pins', variable: 'pinIcon', pick: 'pin', decided: '2026-12-08' },
+  { feature: 'pins', variable: 'pinText', pick: 'line', decided: '2026-12-08' },
+  { feature: 'pins', variable: 'pinMark', pick: 'pin', decided: '2026-12-08' },
+  { feature: 'pins', variable: 'pinInk', pick: 'heading4', decided: '2026-12-08' },
+  { feature: 'pins', variable: 'pinPlace', pick: 'time', decided: '2026-12-08' },
 ])
 
 const refuseDecided = (feature: TrialSpec): void => {

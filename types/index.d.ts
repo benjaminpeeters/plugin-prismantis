@@ -60,9 +60,11 @@ export type CommandItem = { kind: 'command'; id: string; shell: CommandShell; co
 
 export type TestItem = { kind: 'test'; id: string; name: string; label: string | undefined; title: string | undefined; target: string }
 
-export type OpenItem = AnswerItem | UnansweredItem | TestItem | CommandItem
+export type PinItem = { kind: 'pin'; id: string; at: number; line: string; target: string }
 
-export type OpenFound = { answers: AnswerItem[]; unanswered: UnansweredItem[]; tests: TestItem[]; commands: CommandItem[]; stamps: Record<string, number> }
+export type OpenItem = AnswerItem | UnansweredItem | TestItem | CommandItem | PinItem
+
+export type OpenFound = { answers: AnswerItem[]; unanswered: UnansweredItem[]; tests: TestItem[]; commands: CommandItem[]; pins: PinItem[]; stamps: Record<string, number> }
 
 export type ShellRunner = 'pane' | 'tab' | 'window' | 'background' | 'custom'
 
@@ -111,7 +113,8 @@ declare module 'claude-code' {
       notesFolds: Record<string, FoldState>
       shellRuns: Record<string, ShellRun[]>
       openMarks: Shaped<OpenMarks>
-      openFound: OpenFound
+      openFound: Shaped<OpenFound>
+      pinnedIds: string[]
       sent: { text: string; at: number }[]
       turnEnds: { durationMs: number; at: number }[]
       replies: { durationMs: number; at: number; text: string }[]

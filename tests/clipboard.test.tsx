@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { LINUX_TABLE_COPY, MAC_TABLE_COPY, WIN_TABLE_COPY } from '../hooks/clipboard'
 import { clipboardEnv, recordCopies, recordToasts, runResult, startSession } from './clipboard-env'
+import { blockButtons } from './buttons'
 
 const source = '| Name | Value |\n|--|--:|\n| **שלום** | `$(ignored)` |'
 const plain = 'Name\tValue\nשלום\t$(ignored)'
@@ -30,7 +31,7 @@ for (const [backend, setup] of Object.entries(backends)) test(`${backend} copies
   const toasts = recordToasts(on)
   await startSession($, on)
   const ui = await $.ui.mount(mount)
-  expect((await ui.findAll({ type: 'Button' })).map(button => button.props.label).filter(label => label !== '⧉ copy reply')).toEqual(['⧉ md', '⧉ art', '⧉ html'])
+  expect((await blockButtons(ui)).map(button => button.props.label).filter(label => label !== '⧉ copy reply')).toEqual(['⧉ md', '⧉ art', '⧉ html'])
   expect(calls).toHaveLength(0)
   await ui.press({ key: 'html0' })
   expect(calls).toHaveLength(1)
@@ -55,7 +56,7 @@ test('windows copies HTML and CRLF plain text through PowerShell', async ($, on)
   const toasts = recordToasts(on)
   await startSession($, on)
   const ui = await $.ui.mount({ ...mount, props: { text: '| Name | Value |\n|--|--|\n| ✅ done | ❌ failed |', isFirstOfReply: true } })
-  expect((await ui.findAll({ type: 'Button' })).map(button => button.props.label).filter(label => label !== '⧉ copy reply')).toEqual(['⧉ md', '⧉ art', '⧉ html'])
+  expect((await blockButtons(ui)).map(button => button.props.label).filter(label => label !== '⧉ copy reply')).toEqual(['⧉ md', '⧉ art', '⧉ html'])
   expect(calls).toHaveLength(0)
   await ui.press({ key: 'html0' })
   expect(calls).toHaveLength(1)
@@ -139,7 +140,7 @@ for (const [where, setup] of Object.entries(hidden)) test(`the HTML action is hi
   const copies = recordCopies(on)
   await startSession($, on)
   const ui = await $.ui.mount({ ...mount, surface: setup.surface })
-  expect((await ui.findAll({ type: 'Button' })).map(button => button.props.label).filter(label => label !== '⧉ copy reply')).toEqual(['⧉ md', '⧉ art'])
+  expect((await blockButtons(ui)).map(button => button.props.label).filter(label => label !== '⧉ copy reply')).toEqual(['⧉ md', '⧉ art'])
   await ui.press({ key: 'copy0' })
   expect(copies).toEqual([source])
   expect(processes).toBe(0)
@@ -157,13 +158,13 @@ test('the HTML check runs once, on session start or on the first prompt after a 
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
   on('session.start', () => ({ cwd: '/tmp' }))
   const before = await $.ui.mount(mount)
-  expect((await before.findAll({ type: 'Button' })).map(button => button.props.label).filter(label => label !== '⧉ copy reply')).toEqual(['⧉ md', '⧉ art'])
+  expect((await blockButtons(before)).map(button => button.props.label).filter(label => label !== '⧉ copy reply')).toEqual(['⧉ md', '⧉ art'])
   await before.unmount()
   await $.prompt.submit({ text: 'hi', wait: false, origin: { kind: 'composer' } })
   await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
   await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
   const after = await $.ui.mount(mount)
-  expect((await after.findAll({ type: 'Button' })).map(button => button.props.label).filter(label => label !== '⧉ copy reply')).toEqual(['⧉ md', '⧉ art', '⧉ html'])
+  expect((await blockButtons(after)).map(button => button.props.label).filter(label => label !== '⧉ copy reply')).toEqual(['⧉ md', '⧉ art', '⧉ html'])
   expect(checks).toBe(1)
   await after.unmount()
 })
@@ -179,7 +180,7 @@ test('a table drawn before the HTML check lands gains ⧉ html when it lands', a
   })
   on('session.start', () => ({ cwd: '/tmp' }))
   const ui = await $.ui.mount(mount)
-  const labels = async () => (await ui.findAll({ type: 'Button' })).map(button => button.props.label).filter(label => label !== '⧉ copy reply')
+  const labels = async () => (await blockButtons(ui)).map(button => button.props.label).filter(label => label !== '⧉ copy reply')
   const started = $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
   expect(await labels()).toEqual(['⧉ md', '⧉ art'])
   release()

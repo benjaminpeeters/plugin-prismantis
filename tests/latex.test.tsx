@@ -4,6 +4,7 @@ import { expect, mock, test as base } from 'claude-code/testing'
 import { keepFormulas, padFor, ratexColor } from '../hooks/latex'
 import { parse, texText } from '../hooks/markdown'
 import { PRESETS } from '../hooks/presets'
+import { blockButtons } from './buttons'
 
 const PNG_160x80 = 'iVBORw0KGgoAAAANSUhEUgAAAKAAAABQAQAAAAC2JkOZAAAAFklEQVR42mNgGAWjYBSMglEwCgYeAAAGkAAB8Q2GVgAAAABJRU5ErkJggg=='
 const PNG_800x400 = 'iVBORw0KGgoAAAANSUhEUgAAAyAAAAGQAQAAAAB+XjmZAAAAPklEQVR42u3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4NndAAAYtfwy0AAAAASUVORK5CYII='
@@ -518,7 +519,7 @@ test("a typeset formula gets the usual copy button, and it copies the formula's 
 
   const ui = await $.ui.mount(reply(REPLY))
   await clock.settle()
-  const buttons = (await ui.findAll({ type: 'Button' })).filter(b => b.props.label === '⧉ copy')
+  const buttons = (await blockButtons(ui)).filter(b => b.props.label === '⧉ copy')
   expect(await ui.find({ type: 'Image' })).toBeDefined()
   expect(buttons).toHaveLength(1)
   await ui.press({ key: String(buttons[0]?.key) })
@@ -536,7 +537,7 @@ test('with copy buttons off, a typeset formula has no copy button', { options: {
   await clock.settle()
 
   expect(await ui.find({ type: 'Image' })).toBeDefined()
-  expect(await ui.findAll({ type: 'Button' })).toHaveLength(0)
+  expect(await blockButtons(ui)).toHaveLength(0)
   await ui.unmount()
 })
 
