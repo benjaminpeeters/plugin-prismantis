@@ -7,7 +7,7 @@ import type { ItemsView } from '../hooks/open-band'
 import { CLOSE_ALL_TEXT, DISMISS_CELLS, HEAD_ONLY_ROWS, ROW_INDENT, closeAllTitle, backLabel, bandLines, drawOpenBand, elapsedText, foldLimit, foldRow, foldRows, foldSegments, leadSegments, REMIND_LABEL, reminderPrompt, rowFace, rowsOf, withoutLead, timeLabel } from '../hooks/open-band'
 import { ITEM_KINDS, kindInk, kindInks } from '../hooks/cards'
 import { BAND_RUN_ROWS, liveChrome, liveRunLines } from '../hooks/runs'
-import { ANSWER_TOOL, ITEM_AT_ROW, NOTHING_DONE, RECEIVED_ROW, NO_MARKS, NO_QUESTION_WAITING, RESOLVE_TOOL, questionNote, questionsIn, stampsFrom, timesOfItems, waitingCommands } from '../hooks/open-items'
+import { ANSWER_TOOL, ITEM_AT_ROW, NOTHING_DONE, RECEIVED_ROW, NO_MARKS, NO_QUESTION_WAITING, RESOLVE_TOOL, readOrigin, questionNote, undeclaredOriginNotice, questionsIn, stampsFrom, timesOfItems, waitingCommands } from '../hooks/open-items'
 import { STEPS_TOOL } from '../hooks/steps'
 import { headingColor, tap, width } from '../hooks/render'
 import type { OpenItem } from '../types'
@@ -682,12 +682,67 @@ test('a band send without a ?? paragraph, or a peer message prismantis did not c
   expect(JSON.stringify(await answer('a1', 'why does it fold?'))).toContain(NO_QUESTION_WAITING)
 })
 
-test('a prompt the user typed through Remote Control is tracked as one typed at the terminal; a plugin\'s prompt is not', async ($, on) => {
+test('a prompt the user typed through Remote Control is tracked as one typed at the terminal', async ($, on) => {
   const { contexts } = await receiving($, on)
   await $.prompt.submit({ text: 'why does it fold??', wait: false, origin: { kind: 'bridge' } })
   expect(contexts.at(-1)).toContain(questionNote(['why does it fold?']))
-  await $.prompt.submit({ text: 'and the lines??', wait: false, origin: { kind: 'plugin', name: 'other', asUser: true } } as never)
-  expect(contexts.at(-1) ?? []).not.toContain(questionNote(['and the lines?']))
+})
+
+test('a plugin prompt sent as the user\'s own words, like one typed in nod, makes its ?? paragraph a waiting question that the answer tool takes', async ($, on) => {
+  const { contexts, rows, messages, answer } = await receiving($, on)
+  const typed = 'the band is fine.\n\nwhy does it fold??'
+  messages.push(prompt(typed))
+  await $.prompt.submit({ text: typed, wait: false, origin: { kind: 'plugin', name: 'nod', asUser: true } } as never)
+  expect(contexts.at(-1)).toContain(questionNote(['why does it fold?']))
+  expect(rows.filter(row => row.name === ITEM_AT_ROW).map(row => (row.data as { key: string }).key)).toEqual(['q:why does it fold?'])
+  const ui = await $.ui.mount(band())
+  expect(await buttons(ui, REMIND_LABEL)).toBe(1)
+  await ui.unmount()
+  messages.push(call('a1', ANSWER_TOOL, { question: 'why does it fold?', summary: 'ten rows fit' }))
+  expect(JSON.stringify(await answer('a1', 'why does it fold?'))).toContain('band above the prompt')
+})
+
+test('a plugin prompt in the plugin\'s own name and a message another Claude session wrote keep no ?? question', async ($, on) => {
+  const { contexts, rows, messages, answer } = await receiving($, on)
+  const origins = [{ kind: 'plugin', name: 'other' }, { kind: 'peer' }, { kind: 'peer-send-message' }] as const
+  for (const origin of origins) {
+    messages.push(prompt('why does it fold??'))
+    await $.prompt.submit({ text: 'why does it fold??', wait: false, origin } as never)
+    expect(contexts.at(-1) ?? []).not.toContain(questionNote(['why does it fold?']))
+  }
+  expect(rows.filter(row => row.name === ITEM_AT_ROW)).toEqual([])
+  expect(JSON.stringify(await answer('a1', 'why does it fold?'))).toContain(NO_QUESTION_WAITING)
+})
+
+test('whose words a prompt holds is read from the origin Claude Code declares; an origin it does not declare is not the user\'s words', () => {
+  expect(readOrigin({ kind: 'composer' })).toEqual({ kind: 'typed' })
+  expect(readOrigin({ kind: 'bridge' })).toEqual({ kind: 'typed' })
+  expect(readOrigin({ kind: 'plugin', name: 'nod', asUser: true })).toEqual({ kind: 'typed' })
+  expect(readOrigin({ kind: 'plugin', name: 'nod' })).toEqual({ kind: 'not-typed' })
+  expect(readOrigin({ kind: 'peer' })).toEqual({ kind: 'not-typed' })
+  expect(readOrigin({ kind: 'slack-ping' })).toEqual({ kind: 'not-typed' })
+  expect(readOrigin({ kind: 'plugin', name: 'nod', asUser: false } as never)).toEqual({ kind: 'undeclared', what: 'kind plugin with asUser false' })
+  expect(readOrigin({ kind: 'keyboard' } as never)).toEqual({ kind: 'undeclared', what: 'kind "keyboard"' })
+})
+
+test('a prompt whose origin Claude Code does not declare goes through untracked, with one notice per undeclared origin naming it', async ($, on) => {
+  const toasts = recordToasts(on)
+  const { contexts, rows, messages, answer } = await receiving($, on)
+  const origins = [{ kind: 'telepathy' }, { kind: 'telepathy' }, { kind: 'plugin', name: 'nod', asUser: false }, { kind: 'plugin', name: 'nod', asUser: false }, { kind: 'dream' }]
+  for (const origin of origins) {
+    messages.push(prompt('why does it fold??'))
+    const entered = await $.prompt.submit({ text: 'why does it fold??', wait: false, origin } as never)
+    expect(entered).toEqual(expect.objectContaining({ text: 'why does it fold??' }))
+    expect(contexts.at(-1) ?? []).not.toContain(questionNote(['why does it fold?']))
+  }
+  expect(toasts.filter(t => t.includes('types do not define'))).toEqual([
+    undeclaredOriginNotice('kind "telepathy"'),
+    undeclaredOriginNotice('kind plugin with asUser false'),
+    undeclaredOriginNotice('kind "dream"'),
+  ])
+  expect(toasts.at(0)).toContain('readOrigin')
+  expect(rows.filter(row => row.name === ITEM_AT_ROW)).toEqual([])
+  expect(JSON.stringify(await answer('a1', 'why does it fold?'))).toContain(NO_QUESTION_WAITING)
 })
 
 test('the answer tool is refused while no ?? question waits; a call names the question it answers, or else takes the oldest waiting one', async ($, on) => {

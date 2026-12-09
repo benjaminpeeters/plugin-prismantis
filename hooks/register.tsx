@@ -35,7 +35,7 @@ import type { Asks, BandItem, Done, ItemStamp } from './open-items'
 import type { PinEvent } from './pins'
 import type { PinItem } from '../types'
 import { PIN_ROW, drawReplyIcon, isPinOpen, pinOf, pinOff, pinnedAgain, pinnedReplies, pinsFrom, replyInk } from './pins'
-import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, FOUND_SHAPE, ITEM_AT_ROW, NOTHING_FOUND, NO_MARKS, NO_QUESTION_WAITING, OPEN_SHAPE, RECEIVED_ROW, RESOLVE_RESULT, RESOLVE_TOOL, RESOLVE_TOOL_SPEC, allWaiting, answersFrom, receivedFrom, receivedRow, broughtBack, closedIds, matchedItems, openTests, questionNote, questionsIn, stampsFrom, timesOfItems, toggledMore, toolAnswer, unansweredKey, toolResolve, unknownItem, commandItems, isHandled, isSentForUser, isTypedByUser, withAsked, withQuestionNote, withClosedAll, withCopied, withDismissed, withRetired, withUnpinned } from './open-items'
+import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, FOUND_SHAPE, ITEM_AT_ROW, NOTHING_FOUND, NO_MARKS, NO_QUESTION_WAITING, OPEN_SHAPE, RECEIVED_ROW, RESOLVE_RESULT, RESOLVE_TOOL, RESOLVE_TOOL_SPEC, allWaiting, answersFrom, receivedFrom, receivedRow, broughtBack, closedIds, matchedItems, openTests, questionNote, questionsIn, stampsFrom, timesOfItems, toggledMore, toolAnswer, unansweredKey, toolResolve, unknownItem, commandItems, isHandled, isKeyedByUser, isSentForUser, readOrigin, undeclaredOriginNotice, withAsked, withQuestionNote, withClosedAll, withCopied, withDismissed, withRetired, withUnpinned } from './open-items'
 import { NO_FLOW, closeWindow, continuesAt, endStep, markFlow, isStep, nextMarkOnly, openWindow, stepTexts, toolInWindow, withFlow } from './turns'
 import { renderLine } from './render-log'
 import type { Entry, NotesView, Release } from './notes'
@@ -1320,8 +1320,29 @@ const stampQuestions = async ($: EngineInterface, questions: readonly string[], 
   return [questionNote(questions)]
 }
 
+const noticedOrigins = new Set<string>()
+
+const noticeOnce = ($: EngineInterface, what: string): void => {
+  if (noticedOrigins.has(what)) return
+  noticedOrigins.add(what)
+  $.ui.toast(undeclaredOriginNotice(what))
+}
+
+const isUsersWords = ($: EngineInterface, origin: PromptOrigin): boolean => {
+  const read = readOrigin(origin)
+  switch (read.kind) {
+    case 'typed':
+      return true
+    case 'not-typed':
+      return false
+    case 'undeclared':
+      noticeOnce($, read.what)
+      return false
+  }
+}
+
 const noteAsked = async ($: EngineInterface, e: PromptSubmitInput): Promise<string[]> => {
-  const questions = isTypedByUser(e.origin) && e.command === undefined ? questionsIn(e.text) : []
+  const questions = isUsersWords($, e.origin) && e.command === undefined ? questionsIn(e.text) : []
   if (!questions.length) return []
   await update($, openMarks, marks => withAsked(marks, questions))
   return stampQuestions($, questions, await $.clock.now())
@@ -2424,7 +2445,7 @@ export const register: Register = (on, options) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (style.clock !== 'off' && isTypedByUser(e.origin)) {
+    if (style.clock !== 'off' && isKeyedByUser(e.origin)) {
       const at = await $.clock.now()
       await update($, sent, list => withRecord(list, { text: promptKey(e.text), at }))
     }
@@ -2541,7 +2562,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
     const kind = e.props.origin.kind
-    const own = kind === 'composer' || kind === 'bridge' || (kind === 'unclassified' && !e.props.from && !e.props.task)
+    const own = isKeyedByUser(e.props.origin) || (kind === 'unclassified' && !e.props.from && !e.props.task)
     const aside = await talkAside($, agentColors, talk, { tools: callTools, el: $.ui.resolve(e), style: fit(e.viewport), message: e.props, columns: e.viewport?.columns, key: e.requestId })
     if (aside) return aside
     if (!own) return next(e)

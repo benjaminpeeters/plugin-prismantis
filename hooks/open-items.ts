@@ -98,7 +98,52 @@ export const questionsIn = (text: string): string[] =>
 
 export const trackedParagraph = (question: string): string => `${question.replace(/[?？]+$/, '')}??`
 
-export const isTypedByUser = (origin: PromptOrigin): boolean => origin.kind === 'composer' || origin.kind === 'bridge'
+const KEYED_ORIGINS = ['composer', 'bridge'] as const satisfies readonly PromptOrigin['kind'][]
+
+type KeyedOrigin = Extract<PromptOrigin, { kind: (typeof KEYED_ORIGINS)[number] }>
+
+export const isKeyedByUser = (origin: PromptOrigin): origin is KeyedOrigin => KEYED_ORIGINS.some(kind => kind === origin.kind)
+
+export type OriginRead = { kind: 'typed' } | { kind: 'not-typed' } | { kind: 'undeclared'; what: string }
+
+const TYPED: OriginRead = { kind: 'typed' }
+
+const NOT_TYPED: OriginRead = { kind: 'not-typed' }
+
+const undeclaredOrigin = (what: string): OriginRead => ({ kind: 'undeclared', what })
+
+export const undeclaredOriginNotice = (what: string): string =>
+  `prismantis: a prompt came with an origin Claude Code's types do not define (${what}), so its ?? questions are not tracked; the list of origins in readOrigin (hooks/open-items.ts) needs updating`
+
+const pluginRead = (origin: Extract<PromptOrigin, { kind: 'plugin' }>): OriginRead => {
+  if (origin.asUser === undefined) return NOT_TYPED
+  if (origin.asUser === true) return TYPED
+  return undeclaredOrigin(`kind plugin with asUser ${JSON.stringify(origin.asUser)}`)
+}
+
+export const readOrigin = (origin: PromptOrigin): OriginRead => {
+  if (isKeyedByUser(origin)) return TYPED
+  switch (origin.kind) {
+    case 'plugin':
+      return pluginRead(origin)
+    case 'sdk':
+    case 'task-notification':
+    case 'scheduled-trigger':
+    case 'peer':
+    case 'peer-send-message':
+    case 'projects-relay':
+    case 'channel':
+    case 'coordinator':
+    case 'observer':
+    case 'observer-activity':
+    case 'auto-continuation':
+    case 'unclassified':
+    case 'slack-ping':
+      return NOT_TYPED
+    default:
+      return undeclaredOrigin(`kind ${JSON.stringify((origin satisfies never as { kind: unknown }).kind)}`)
+  }
+}
 
 const SENDER = 'prismantis'
 
