@@ -128,7 +128,9 @@ export const seenAfter = (seen: string | undefined, releases: Release[]): string
   return top !== undefined && (seen === undefined || isNewer(top, seen)) ? top : undefined
 }
 
-export type NotesView = { shown: string; note: string; entries: string[]; versions: string[] }
+export type Versions = readonly [string, ...string[]]
+
+export type NotesView = { shown: string; note: string; entries: string[]; versions: Versions }
 
 export const notesViewOf = (text: string): NotesView | null => {
   const at = text.indexOf(NOTES_TITLE)
@@ -137,7 +139,8 @@ export const notesViewOf = (text: string): NotesView | null => {
   const { shown, note } = headParts(rest.split('\n')[0]!.trim())
   const releases = releasesOf(rest)
   const entries = releases.flatMap(r => r.entries)
-  return entries.length > 0 ? { shown, note, entries, versions: releases.map(r => r.version) } : null
+  const [first, ...later] = releases.map(r => r.version)
+  return first !== undefined && entries.length > 0 ? { shown, note, entries, versions: [first, ...later] } : null
 }
 
 export const releaseView = (release: Release): NotesView => ({ shown: release.version, note: '', entries: release.entries, versions: [release.version] })
@@ -463,9 +466,41 @@ export const spansOf = (body: string, terms: readonly TermPattern[]): Span[] => 
   return spans
 }
 
-export const entryPrompt = (entry: Entry, versions: readonly string[]): string => {
+export const entryPrompt = (entry: Entry, versions: Versions): string => {
   const from = versions.length === 1 ? `Claude Code ${versions[0]}` : 'Claude Code'
   return `Explain this entry of the ${from} release notes: what it changes, why it matters, and how I would use it in my setup.\n\n> ${entry.text}`
+}
+
+export const versionsText = (versions: Versions): string => {
+  const sorted = [...versions].sort((a, b) => (isNewer(a, b) ? 1 : isNewer(b, a) ? -1 : 0))
+  if (sorted.length === 1) return `Claude Code ${sorted[0]}`
+  return `Claude Code ${sorted.slice(0, -1).join(', ')} and ${sorted.at(-1)}`
+}
+
+export const summaryPrompt = (versions: Versions, changelog: string): string => {
+  const shown = versionsText(versions)
+  return [
+    `Summarise what in ${shown} matters for my own workflow.`,
+    '',
+    'First read my setup, so the summary fits how I work now. Do not guess it:',
+    '1. My CLAUDE.md files: ~/.claude/CLAUDE.md, the one in this project, and every file they import with @.',
+    '2. My settings.json files: ~/.claude/settings.json, and .claude/settings.json and .claude/settings.local.json in this project.',
+    '3. My installed plugins (`claude plugin list`) and my hooks: the hooks key of those settings files, and the hooks each enabled plugin ships.',
+    '4. The prismantis options notesTerms and notesPlatforms (`claude plugin configure <prismantis id from the list> --json`): the terms and platforms I marked as mine.',
+    '',
+    `Then go through every entry of ${shown} in ${changelog} and keep only those that touch something you found.`,
+    '',
+    'Answer in exactly this shape:',
+    '',
+    '## Breaking for you',
+    '- <version>: <change>. Touches: <the file, plugin, hook or option of mine>. To do: <what I change>',
+    '## New features worth using',
+    '- <version>: <feature>. Fits: <what I do that it helps>. Try: <how I would use it>',
+    '## Fixes to things you use',
+    '- <version>: <fix>. Fixes: <what of mine it fixes>',
+    '',
+    'Write "none" under an empty heading. End with one line naming the files and commands you read.',
+  ].join('\n')
 }
 
 export const nextFold = (group: Group, state: FoldState): FoldState => {

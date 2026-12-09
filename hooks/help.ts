@@ -31,7 +31,7 @@ Code-shaped prose stays as written: f(*args, **kwargs), a link with parentheses 
 | \`/prismantis theme <name>\` | Switch theme on the spot (\`/prismantis <name>\` works too), \`random\` for a new dark one now and each time the mod loads |
 | \`/prismantis copy\` | Copy the last reply, or \`copy code\` for its last code block |
 | \`/prismantis setup\` | Pick a theme and how tables, tasks, headings, copy buttons, prompts, times, tool rows, tool output, diffs, subagent and session rows, message text, pie charts, step titles and place names look, from drawn samples |
-| \`/release-notes [version]\` | Claude Code's release notes grouped by subject, what matters to you first: Added entries and those naming your \`notesTerms\` or \`notesPlatforms\` lead each group and stay shown when a group shows only its key entries, a [?] asks Claude to explain an entry, unused platforms fold at the bottom |
+| \`/release-notes [version]\` | Claude Code's release notes grouped by subject, what matters to you first: Added entries and those naming your \`notesTerms\` or \`notesPlatforms\` lead each group and stay shown when a group shows only its key entries, a [?] asks Claude to explain an entry, the magnifier at the right of both navigation lines asks Claude what in the versions shown matters for your setup, unused platforms fold at the bottom |
 | \`/config\` | Edit any option |
 
 > [!NOTE]
@@ -315,7 +315,7 @@ export const helpText = (themes: readonly string[]): string => `
 | \`/prismantis demo\` | Full showcase, every element and diagram, plus a section in your language (Korean so far, or \`demo ko\`) |
 | \`/prismantis demo-rtl\` | Hebrew right-to-left showcase |
 | \`/prismantis diffs\` | Ten diff card looks one under the other, each with the options that give it |
-| \`/release-notes [version]\` | Claude Code's release notes grouped by subject, with no version, the ones since the newest it has shown you; \`pick\` to choose one |
+| \`/release-notes [version]\` | Claude Code's release notes grouped by subject, with no version, the ones since the newest it has shown you; \`pick\` to choose one; the magnifier at the right of both navigation lines asks Claude what in the versions shown matters for your setup |
 
 ### ${themes.length} themes
 

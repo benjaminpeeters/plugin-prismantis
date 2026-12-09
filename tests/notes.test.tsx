@@ -2,12 +2,13 @@ import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { NOTES_CAP, NOTES_SUBJECTS, NOTES_TITLE, OTHER_SUBJECT, PLATFORM_SUBJECT, checkedSubjects, everywhere, groupsOf, headParts, headingOf, isAdded, isGrey, isMine, marksOf, notesText, notesViewOf, patternsOf, pickReleases, releasesOf, spansOf, tagKey, tagOf, termPattern } from '../hooks/notes'
+import { NOTES_CAP, NOTES_SUBJECTS, NOTES_TITLE, OTHER_SUBJECT, PLATFORM_SUBJECT, checkedSubjects, everywhere, groupsOf, headParts, headingOf, isAdded, isGrey, isMine, marksOf, notesText, notesViewOf, patternsOf, pickReleases, releasesOf, spansOf, summaryPrompt, tagKey, tagOf, termPattern, versionsText } from '../hooks/notes'
 import type { Entry, NotesLook } from '../hooks/notes'
-import { cutSegs, wrapSegs } from '../hooks/notes-draw'
-import { softBand } from '../hooks/render'
+import { SUMMARY_CHIP, SUMMARY_GLYPH, SUMMARY_NAME, cutSegs, wrapSegs } from '../hooks/notes-draw'
+import { columnsOf, softBand, width } from '../hooks/render'
 import { resolveStyle } from '../hooks/theme'
 import { DEFAULTS } from './manifest-defaults'
+import { nodesOf } from './tree'
 
 const labelOf = (e: Entry): string | undefined => e.place.tag?.label
 
@@ -575,3 +576,108 @@ test('every heading is built by headingOf and read back by headParts', () => {
   expect(headParts(headingOf('2.1.11 to 2.1.12', '2 versions since 2.1.10'))).toEqual({ shown: '2.1.11 to 2.1.12', note: '2 versions since 2.1.10' })
   expect(headParts(headingOf('2.1.12', ''))).toEqual({ shown: '2.1.12', note: '' })
 })
+
+const CHANGELOG_FILE = '/home/me/.claude/cache/changelog.md'
+
+test('the summary prompt names the versions shown oldest first', () => {
+  expect(versionsText(['2.1.12'])).toBe('Claude Code 2.1.12')
+  expect(versionsText(['2.1.12', '2.1.10', '2.1.11'])).toBe('Claude Code 2.1.10, 2.1.11 and 2.1.12')
+})
+
+test('the summary prompt has Claude read the setup first, then the changelog it names, and answer in the three groups, each item with its version and none under an empty group', () => {
+  const text = summaryPrompt(['2.1.336', '2.1.335'], CHANGELOG_FILE)
+  expect(text).toContain('Summarise what in Claude Code 2.1.335 and 2.1.336 matters for my own workflow.')
+  expect(text).toContain(`Then go through every entry of Claude Code 2.1.335 and 2.1.336 in ${CHANGELOG_FILE} and keep only those`)
+  for (const part of ['1. My CLAUDE.md files', '2. My settings.json files', '3. My installed plugins (`claude plugin list`) and my hooks', '4. The prismantis options notesTerms and notesPlatforms', 'Answer in exactly this shape:', '## Breaking for you', '## New features worth using', '## Fixes to things you use', '- <version>:', 'Write "none" under an empty heading']) expect(text).toContain(part)
+})
+
+const chipsIn = async (ui: Awaited<ReturnType<typeof mountNotes>>) => (await ui.findAll({ type: 'Text' })).filter(t => (t.children ?? []).join('') === SUMMARY_CHIP)
+
+const summaryKeys = async (ui: Awaited<ReturnType<typeof mountNotes>>) => (await ui.findAll({ type: 'Button' })).filter(b => b.props.label === SUMMARY_NAME).map(b => String(b.props.key))
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`both navigation lines end in the magnifier: three cells, the glyph one cell, the link color on the softened link color, on ${surface}`, async ($, on) => {
+    const ui = await mountNotes($, on, surface)
+    expect(await summaryKeys(ui)).toEqual(['head.summary', 'foot.summary'])
+    expect([width(SUMMARY_GLYPH), width(SUMMARY_CHIP)]).toEqual([1, 3])
+    const chip = [THEME.link, softBand(THEME.link, resolveStyle(DEFAULTS).background)]
+    expect((await chipsIn(ui)).map(c => [c.props.color, c.props.backgroundColor])).toEqual([chip, chip])
+    await ui.unmount()
+  })
+}
+
+const asked = (on: On) => {
+  const sent: { text: string; asUser: boolean }[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push({ text: e.text, asUser: e.origin.kind === 'plugin' && e.origin.asUser === true })
+    return { text: e.text, context: e.context }
+  })
+  return sent
+}
+
+test("a press on the magnifier sends the summary prompt for the version on the line, framed as the plugin's; after ‹ it names the older one", async ($, on) => {
+  const sent = asked(on)
+  const ui = await mountNotes($, on)
+  await ui.press({ key: 'head.summary' })
+  await ui.press({ key: 'head.older' })
+  await ui.press({ key: 'foot.summary' })
+  expect(sent).toEqual([{ text: summaryPrompt(['2.1.12'], CHANGELOG_FILE), asUser: false }, { text: summaryPrompt(['2.1.11'], CHANGELOG_FILE), asUser: false }])
+  await ui.unmount()
+})
+
+test('a view of several versions asks about all of them', async ($, on) => {
+  const sent = asked(on)
+  ENGINE(on)
+  changelogAt(on, CHANGELOG)
+  const ui = await $.ui.mount(output(notesText(`${NOTES_TITLE} · 2.1.10 to 2.1.11, 2 versions`, releasesOf(CHANGELOG).slice(1, 3))))
+  await ui.press({ key: 'head.summary' })
+  expect(sent.map(s => s.text)).toEqual([summaryPrompt(['2.1.11', '2.1.10'], CHANGELOG_FILE)])
+  expect(sent[0]!.text).toContain('Claude Code 2.1.10 and 2.1.11')
+  await ui.unmount()
+})
+
+test('with CLAUDE_CONFIG_DIR set, the summary prompt names the changelog the view read there', async ($, on) => {
+  const sent = asked(on)
+  ENGINE(on)
+  mock.env(on, { HOME: '/home/me', CLAUDE_CONFIG_DIR: '/cfg' })
+  const reads: string[] = []
+  on('store.get', () => ({ value: undefined }))
+  on('fs.read', (_, e) => {
+    reads.push(e.path)
+    return { value: CHANGELOG }
+  })
+  const ui = await $.ui.mount(output(notesText(`${NOTES_TITLE} · 2.1.12, the newest`, releasesOf(CHANGELOG).slice(0, 1))))
+  await ui.press({ key: 'head.summary' })
+  expect(reads).toContain('/cfg/cache/changelog.md')
+  expect(sent.map(s => s.text)).toEqual([summaryPrompt(['2.1.12'], '/cfg/cache/changelog.md')])
+  await ui.unmount()
+})
+
+test('in a narrow terminal both navigation lines still end in the whole magnifier chip', async ($, on) => {
+  ENGINE(on)
+  changelogAt(on, CHANGELOG)
+  const ui = await $.ui.mount(output(notesText(`${NOTES_TITLE} · 2.1.12, the newest`, releasesOf(CHANGELOG).slice(0, 1)), 40))
+  expect(await summaryKeys(ui)).toEqual(['head.summary', 'foot.summary'])
+  expect(await chipsIn(ui)).toHaveLength(2)
+  await ui.unmount()
+})
+
+const PROSE_80 = { proseCap: true, proseWidth: '80' } as const
+
+const WIDE = columnsOf({ columns: 200 })
+
+for (const [notesWidth, fits] of [['text', (w: number) => w > 80 && w < WIDE], ['row', (w: number) => w === 80], ['full', (w: number) => w === WIDE]] as const) {
+  test(`with notesWidth ${notesWidth} in a 200-column terminal, both navigation lines and their magnifier sit inside the view's own width`, { options: { ...PROSE_80, notesWidth } }, async ($, on) => {
+    ENGINE(on)
+    changelogAt(on, CHANGELOG)
+    const ui = await $.ui.mount(output(notesText(`${NOTES_TITLE} · 2.1.12, the newest`, releasesOf(CHANGELOG).slice(0, 1)), 200))
+    const view = (await ui.findAll({ type: 'Box' })).find(b => typeof b.props.width === 'number' && nodesOf(b).some(n => n.props?.key === 'head.summary'))
+    expect(view).toBeTruthy()
+    const viewWidth = Number(view?.props.width)
+    expect(fits(viewWidth)).toBe(true)
+    const keys = nodesOf(view).map(n => n.props?.key)
+    expect(['head.summary', 'foot.summary'].every(k => keys.includes(k))).toBe(true)
+    expect(nodesOf(view).filter(n => typeof n.props?.width === 'number' && Number(n.props.width) > viewWidth)).toEqual([])
+    await ui.unmount()
+  })
+}

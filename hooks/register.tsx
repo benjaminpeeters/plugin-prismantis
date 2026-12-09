@@ -38,8 +38,8 @@ import { PIN_ROW, drawReplyIcon, isPinOpen, pinOf, pinOff, pinnedAgain, pinnedRe
 import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, FOUND_SHAPE, ITEM_AT_ROW, NOTHING_FOUND, NO_MARKS, NO_QUESTION_WAITING, OPEN_SHAPE, RECEIVED_ROW, RESOLVE_RESULT, RESOLVE_TOOL, RESOLVE_TOOL_SPEC, allWaiting, answersFrom, receivedFrom, receivedRow, broughtBack, closedIds, matchedItems, openTests, questionNote, questionsIn, stampsFrom, timesOfItems, toggledMore, toolAnswer, unansweredKey, toolResolve, unknownItem, commandItems, isHandled, isKeyedByUser, isSentForUser, readOrigin, undeclaredOriginNotice, withAsked, withQuestionNote, withClosedAll, withCopied, withDismissed, withRetired, withUnpinned } from './open-items'
 import { NO_FLOW, closeWindow, continuesAt, endStep, markFlow, isStep, nextMarkOnly, openWindow, stepTexts, toolInWindow, withFlow } from './turns'
 import { renderLine } from './render-log'
-import type { Entry, NotesView, Release } from './notes'
-import { NOTES_COMMAND, NOTES_SEEN, PICK_ARG, PICK_CHOICES, entryPrompt, notesText, notesViewOf, patternsOf, pickReleases, releaseView, releasesOf, seenAfter, withNote } from './notes'
+import type { Entry, NotesView, Release, Versions } from './notes'
+import { NOTES_COMMAND, NOTES_SEEN, PICK_ARG, PICK_CHOICES, entryPrompt, notesText, notesViewOf, patternsOf, pickReleases, releaseView, releasesOf, seenAfter, summaryPrompt, withNote } from './notes'
 import type { Folds, Picker } from './notes-draw'
 import { drawNotes, paintOf } from './notes-draw'
 import { drawDiagrams } from './mermaid'
@@ -862,8 +862,13 @@ const releaseNotes = async ($: EngineInterface, args: string): Promise<CommandRu
 
 const PICKS_KEPT = 50
 
-const askEntry = ($: EngineInterface, versions: readonly string[]) => (entry: Entry) =>
+const askEntry = ($: EngineInterface, versions: Versions) => (entry: Entry) =>
   void $.prompt.submit({ text: entryPrompt(entry, versions) }).catch((err: unknown) => $.ui.toast(`Could not ask about the entry: ${reasonOf(err)}`))
+
+const askSummary = ($: EngineInterface, versions: Versions) => () =>
+  void changelogPath($)
+    .then(path => $.prompt.submit({ text: summaryPrompt(versions, path) }))
+    .catch((err: unknown) => $.ui.toast(`Could not ask what matters for your setup: ${reasonOf(err)}`))
 
 const notesPicker = async ($: EngineInterface, requestId: string, shown: NotesView): Promise<{ view: NotesView; picker?: Picker }> => {
   const log = await readChangelog($, false)
@@ -2514,7 +2519,7 @@ export const register: Register = (on, options) => {
     const { view, picker } = await notesPicker($, e.requestId, shown)
     const columns = columnsOf(e.viewport)
     const room = { width: drawn.notes.width, columns, reply: proseMeasure(drawn, columns) }
-    return drawNotes(el, paintOf(drawn, askEntry($, view.versions)), patternsOf(drawn.notes), view, await notesFoldsOf($), `notes:${e.requestId}`, room, picker)
+    return drawNotes(el, paintOf(drawn, askEntry($, view.versions), askSummary($, view.versions)), patternsOf(drawn.notes), view, await notesFoldsOf($), `notes:${e.requestId}`, room, picker)
   })
 
   on('ui.render', { component: 'CommandOutput' }, async ($, e, next) => {

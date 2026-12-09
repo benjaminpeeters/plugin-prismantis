@@ -6,9 +6,9 @@ import { CHANGE_VERBS, NOTES_COMMAND, NOTES_TITLE, groupKey, groupsOf, hiddenSub
 import { fitText, glyphButton, markText, width, wrapRanges } from './render'
 import type { Style, Theme } from './theme'
 
-export type Paint = { theme: Theme; background?: string; look: NotesLook; ask: (entry: Entry) => void }
+export type Paint = { theme: Theme; background?: string; look: NotesLook; ask: (entry: Entry) => void; summarize: () => void }
 
-export const paintOf = (style: Style, ask: Paint['ask']): Paint => ({ theme: style.theme, background: style.background, look: style.notes, ask })
+export const paintOf = (style: Style, ask: Paint['ask'], summarize: Paint['summarize']): Paint => ({ theme: style.theme, background: style.background, look: style.notes, ask, summarize })
 
 export type Sized = Paint & { columns: number; outer: number }
 
@@ -251,6 +251,23 @@ const neighbors = (view: NotesView, picker?: Picker): { older?: string; newer?: 
   return { older: picker.versions[oldestAt + 1], newer: newestAt > 0 ? picker.versions[newestAt - 1] : undefined, newest: newestAt > 1 ? picker.versions[0] : undefined }
 }
 
+export const SUMMARY_GLYPH = '\u{f0349}'
+
+export const SUMMARY_CHIP = ` ${SUMMARY_GLYPH} `
+
+export const SUMMARY_NAME = 'ask Claude what in these versions matters for your setup'
+
+const summaryButton = (el: ElementTable, paint: Paint, at: 'head' | 'foot'): RenderElement => {
+  const { Box, Button } = el
+  return (
+    <Box key={`${at}.edge`} flexGrow={1} justifyContent="flex-end">
+      <Button key={`${at}.summary`} plain label={SUMMARY_NAME} onPress={paint.summarize}>
+        {markText(el, 'tint', paint.theme.link, paint.background, SUMMARY_CHIP, `${at}.chip`)}
+      </Button>
+    </Box>
+  )
+}
+
 const drawNavigation = (el: ElementTable, paint: Paint, view: NotesView, at: 'head' | 'foot', picker?: Picker): RenderElement => {
   const { Box, Text, Button } = el
   const t = paint.theme
@@ -266,6 +283,7 @@ const drawNavigation = (el: ElementTable, paint: Paint, view: NotesView, at: 'he
       {picker ? <Text color={t.codeComment}>{`or /${NOTES_COMMAND} pick`}</Text> : null}
       {picker && at === 'foot' ? <Button key="foot.top" variant="secondary" label="↑ top" onPress={() => picker.top()} /> : null}
       {note && at === 'head' ? <Text color={t.codeComment} wrap="wrap">{`· ${note}`}</Text> : null}
+      {summaryButton(el, paint, at)}
     </Box>
   )
 }

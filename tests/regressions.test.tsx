@@ -374,6 +374,8 @@ test('the help screen shows every element prismantis draws', async () => {
   expect(showcaseText([])).toContain('`handoffLayout`, `handoffIndent`, `handoffPrompt`, `handoffHighlight` and `handoffBand`')
   expect(helpText([])).toContain('| `/release-notes [version]` |')
   expect(showcaseText([])).toContain('| `/release-notes [version]` |')
+  expect(helpText([])).toContain('the magnifier at the right of both navigation lines asks Claude what in the versions shown matters for your setup |')
+  expect(showcaseText([])).toContain('the magnifier at the right of both navigation lines asks Claude what in the versions shown matters for your setup, unused platforms')
   expect(showcaseText([])).toContain('in the reply text\'s column and as wide as that text')
   expect(showcaseText([])).toContain('waits in the band above the prompt, with the answers Claude marked for the paragraphs you ended with ?? (why?? or ？？, the whole paragraph is the question and the band shows its first sentence; a plain ? or a ?? mid-paragraph is not tracked; a prompt a plugin such as nod sends as your own words counts as typed, and a trial band\'s note or comment sent here or to another session is tracked there too; the ? before an answer in the transcript puts a line about it in the prompt) and each test set you have not answered, as one row (its steps get no rows of their own)')
   expect(showcaseText([])).toContain('a press on an unanswered question\'s row putting a reminder and the question again with ?? at the head of your prompt')
