@@ -129,8 +129,8 @@ test('with no version it shows the newest first, then the versions since the new
   expect(pickReleases(all, '', undefined)).toMatchObject({ ok: true, heading: `${NOTES_TITLE} · 2.1.12, the newest` })
   const since = pickReleases(all, '', '2.1.10')
   expect(since.ok && since.releases.map(r => r.version)).toEqual(['2.1.12', '2.1.11'])
-  expect(since.ok && since.heading).toBe(`${NOTES_TITLE} · 2.1.11 to 2.1.12, 2 versions since 2.1.10, the newest /release-notes has shown you`)
-  expect(pickReleases(all, '', '2.1.12')).toMatchObject({ heading: `${NOTES_TITLE} · 2.1.12, the newest; nothing newer since /release-notes showed it` })
+  expect(since.ok && since.heading).toBe(`${NOTES_TITLE} · 2.1.11 to 2.1.12, 2 versions since 2.1.10, the newest /changelog has shown you`)
+  expect(pickReleases(all, '', '2.1.12')).toMatchObject({ heading: `${NOTES_TITLE} · 2.1.12, the newest; nothing newer since /changelog showed it` })
   expect(pickReleases(all, 'v2.1.11', '2.1.12')).toMatchObject({ ok: true, heading: `${NOTES_TITLE} · 2.1.11` })
   expect(pickReleases(all, '9.9.9', undefined)).toEqual({ ok: false, error: 'No version 9.9.9 in the changelog. The newest is 2.1.12; versions run from 2.1.10.' })
   const many = Array.from({ length: NOTES_CAP + 3 }, (_, i) => ({ version: `3.0.${NOTES_CAP + 3 - i}`, entries: ['x'] }))
@@ -140,8 +140,8 @@ test('with no version it shows the newest first, then the versions since the new
 })
 
 test('the header splits into the releases shown and the note after them', () => {
-  expect(headParts(`${NOTES_TITLE} · 2.1.12, the newest; nothing newer since /release-notes showed it`)).toEqual({ shown: '2.1.12', note: 'the newest; nothing newer since /release-notes showed it' })
-  expect(headParts(`${NOTES_TITLE} · 2.1.11 to 2.1.12, 2 versions since 2.1.10, the newest /release-notes has shown you`)).toEqual({ shown: '2.1.11 to 2.1.12', note: '2 versions since 2.1.10, the newest /release-notes has shown you' })
+  expect(headParts(`${NOTES_TITLE} · 2.1.12, the newest; nothing newer since /changelog showed it`)).toEqual({ shown: '2.1.12', note: 'the newest; nothing newer since /changelog showed it' })
+  expect(headParts(`${NOTES_TITLE} · 2.1.11 to 2.1.12, 2 versions since 2.1.10, the newest /changelog has shown you`)).toEqual({ shown: '2.1.11 to 2.1.12', note: '2 versions since 2.1.10, the newest /changelog has shown you' })
   expect(headParts(`${NOTES_TITLE} · 2.1.11`)).toEqual({ shown: '2.1.11', note: '' })
 })
 
@@ -161,32 +161,32 @@ const changelogAt = (on: On, text: string | null) => {
   return reads
 }
 
-const run = (args: string, command = 'release-notes') => ({ command, args, origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 120 } })
+const run = (args: string, command = 'changelog') => ({ command, args, origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 120 } })
 
-test('/release-notes answers in place of the built-in, from the cached changelog, and remembers the newest shown', async ($, on) => {
+test('/changelog answers in place of the built-in, from the cached changelog, and remembers the newest shown', async ($, on) => {
   const reads = changelogAt(on, CHANGELOG)
   const first = await $.command.run(run(''))
   expect(reads).toEqual(['/home/me/.claude/cache/changelog.md'])
   expect(first.isTextDisplayOnly).toBe(true)
   expect(first.text).toBe(notesText(`${NOTES_TITLE} · 2.1.12, the newest`, releasesOf(CHANGELOG).slice(0, 1)))
   const again = await $.command.run(run(''))
-  expect(again.text?.split('\n')[0]).toBe(`${NOTES_TITLE} · 2.1.12, the newest; nothing newer since /release-notes showed it`)
+  expect(again.text?.split('\n')[0]).toBe(`${NOTES_TITLE} · 2.1.12, the newest; nothing newer since /changelog showed it`)
   expect((await $.command.run(run('2.1.10'))).text).toBe(`${NOTES_TITLE} · 2.1.10\n\n## 2.1.10\n- Fixed startup`)
   expect((await $.command.run(run('9.9.9'))).text).toBe('No version 9.9.9 in the changelog. The newest is 2.1.12; versions run from 2.1.10.')
 })
 
-test('/release-notes says so when the changelog cannot be read', async ($, on) => {
+test('/changelog says so when the changelog cannot be read', async ($, on) => {
   changelogAt(on, null)
   expect((await $.command.run(run(''))).text).toMatch(/^Cannot read Claude Code's changelog at \/home\/me\/\.claude\/cache\/changelog\.md: .*ENOENT/)
 })
 
-test('/release-notes is left to Claude Code when releaseNotes is off', { options: { releaseNotes: false } }, async ($, on) => {
+test('/changelog is left to Claude Code when releaseNotes is off', { options: { releaseNotes: false } }, async ($, on) => {
   changelogAt(on, CHANGELOG)
-  on('command.run', { command: 'release-notes' }, () => ({ text: 'built-in' }))
+  on('command.run', { command: 'changelog' }, () => ({ text: 'built-in' }))
   expect((await $.command.run(run(''))).text).toBe('built-in')
 })
 
-test('/release-notes pick asks which release, and says so when the question is dismissed', async ($, on) => {
+test('/changelog pick asks which release, and says so when the question is dismissed', async ($, on) => {
   changelogAt(on, CHANGELOG)
   const asked: unknown[] = []
   on('tool.call', { tool: 'AskUserQuestion' }, (_$, e) => {
@@ -201,7 +201,7 @@ const output = (text: string, columns = 120, surface: 'terminal' | 'desktop' = '
   plugin: 'prismantis',
   surface,
   component: 'CommandOutput' as const,
-  props: { command: 'release-notes', args: '', text: `prismantis: ${text}\n`, isErrored: false },
+  props: { command: 'changelog', args: '', text: `prismantis: ${text}\n`, isErrored: false },
   viewport: { columns, rows: 200 },
 })
 
@@ -216,7 +216,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await mountNotes($, on, surface)
     expect(await ui.find({ type: 'Text', text: /^Claude Code release notes:$/ })).toBeTruthy()
     expect((await ui.find({ type: 'Text', text: /^2\.1\.12$/ }))?.props.color).toBe(THEME.accent)
-    expect(await ui.find({ type: 'Text', text: /^or \/release-notes pick$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^or \/changelog pick$/ })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /^· the newest$/ })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /^Claude Code release notes · / })).toBeUndefined()
     expect(await ui.findAll({ type: 'Text', text: /^Claude Code release notes:$/ })).toHaveLength(2)
@@ -478,7 +478,7 @@ test('every subject tag is a form tagKey can produce, so a [JetBrains] tag joins
 test('a view of several versions steps to the version older than its oldest and newer than its newest', async ($, on) => {
   ENGINE(on)
   changelogAt(on, `${CHANGELOG}\n## 2.1.9\n\n- Fixed older\n`)
-  const shown = notesText(`${NOTES_TITLE} · 2.1.10 to 2.1.11, 2 versions since 2.1.9, the newest /release-notes has shown you`, releasesOf(CHANGELOG).slice(1, 3))
+  const shown = notesText(`${NOTES_TITLE} · 2.1.10 to 2.1.11, 2 versions since 2.1.9, the newest /changelog has shown you`, releasesOf(CHANGELOG).slice(1, 3))
   const ui = await $.ui.mount(output(shown))
   expect(await ui.find({ type: 'Button', label: '‹ 2.1.9' } as never)).toBeTruthy()
   await ui.press({ key: 'head.older' })

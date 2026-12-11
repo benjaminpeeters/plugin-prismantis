@@ -833,7 +833,7 @@ const readChangelog = async ($: EngineInterface, fresh: boolean): Promise<Change
   if (cached && !fresh) return cached
   const loaded = $.fs.read(path).then(
     (text: string) => ({ releases: releasesOf(text) }),
-    (err: unknown) => ({ error: `Cannot read Claude Code's changelog at ${path}: ${reasonOf(err)}. Claude Code saves it there when it fetches its release notes; set releaseNotes to false in /config for the built-in /release-notes.` }),
+    (err: unknown) => ({ error: `Cannot read Claude Code's changelog at ${path}: ${reasonOf(err)}. Claude Code saves it there when it fetches its release notes; set releaseNotes to false in /config for the built-in /${NOTES_COMMAND}.` }),
   )
   changelogs.set(path, loaded)
   return loaded

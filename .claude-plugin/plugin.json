@@ -988,79 +988,79 @@
     "releaseNotes": {
       "type": "boolean",
       "title": "Release notes",
-      "description": "Answer /release-notes [version] with prismantis's own view of Claude Code's cached changelog in place of the built-in picker (fork). Entries are grouped by subject, the subjects that matter most first: breaking changes, your platforms (notesPlatforms), mods and plugins, hooks, sandbox and permissions, MCP, agents and sessions, terminal and UI, settings and CLI, model and API, Remote Control, Code Review, other; then IDE, VSCode, web and cloud, Gateway and Claude Tag: VSCode starts folded, IDE, web and cloud, Gateway and Claude Tag on their key entries. A tag such as [Remote Control] or Remote Control: joins its subject; any other tag gets a group of its own (notesSmallTags). Inside a group, Added entries come first, then entries naming your notesTerms or notesPlatforms; a click on a group's line cycles it through folded, key entries (Added ones and those naming your notesTerms or notesPlatforms) and all. Entries about the platforms in notesHidden sit in a folded group at the bottom, which only opens and folds (it has no key-entries state). The header line steps between releases in place, a [?] after each entry asks Claude to explain it, and the navigation line closes the view too, with ↑ top to scroll back to the head. With no version it shows the versions since the newest version /release-notes has shown you, at most 5, or the newest the first time. Off leaves /release-notes and its picker to Claude Code.",
+      "description": "Answer /changelog [version], and /release-notes, its other name, with prismantis's own view of Claude Code's cached changelog in place of the built-in picker (fork); needs Claude Code 2.1.345 or later. Entries are grouped by subject, the subjects that matter most first: breaking changes, your platforms (notesPlatforms), mods and plugins, hooks, sandbox and permissions, MCP, agents and sessions, terminal and UI, settings and CLI, model and API, Remote Control, Code Review, other; then IDE, VSCode, web and cloud, Gateway and Claude Tag: VSCode starts folded, IDE, web and cloud, Gateway and Claude Tag on their key entries. A tag such as [Remote Control] or Remote Control: joins its subject; any other tag gets a group of its own (notesSmallTags). Inside a group, Added entries come first, then entries naming your notesTerms or notesPlatforms; a click on a group's line cycles it through folded, key entries (Added ones and those naming your notesTerms or notesPlatforms) and all. Entries about the platforms in notesHidden sit in a folded group at the bottom, which only opens and folds (it has no key-entries state). The header line steps between releases in place, a [?] after each entry asks Claude to explain it, and the navigation line closes the view too, with ↑ top to scroll back to the head. With no version it shows the versions since the newest version /changelog has shown you, at most 5, or the newest the first time. Off leaves /changelog and its picker to Claude Code.",
       "default": true
     },
     "notesTerms": {
       "type": "string",
       "title": "Release-note terms",
-      "description": "Comma-separated term:look:color items /release-notes marks, in entries and in the line of a group that is folded or shows its key entries (fork). look is bold (bold in the color), badge (on the color), tint (in the color, on it softened into the background) or underline; color is a theme color name such as accent, emphasis, codeString, codeFlag, heading, number, or a color such as #e5c07b. Plurals and -ed or -ing forms match; an all-lowercase term matches any case, one with a capital only as written.",
+      "description": "Comma-separated term:look:color items /changelog marks, in entries and in the line of a group that is folded or shows its key entries (fork). look is bold (bold in the color), badge (on the color), tint (in the color, on it softened into the background) or underline; color is a theme color name such as accent, emphasis, codeString, codeFlag, heading, number, or a color such as #e5c07b. Plurals and -ed or -ing forms match; an all-lowercase term matches any case, one with a capital only as written.",
       "default": "mod:bold:bullet, mcp:bold:emphasis, hook:bold:inlineCode, sandbox:bold:codeFlag, vim:bold:heading"
     },
     "notesHidden": {
       "type": "string",
       "title": "Release-note platforms you do not use",
-      "description": "Groups of platforms you do not use, as Name: word, word; Name: word (fork). An entry that names one, and none of notesPlatforms or notesTerms, or a tag that names one, moves to the folded 'Platforms you do not use' group at the bottom of /release-notes, under its group's name. A tagged entry that names one stays in its tag's group, grey at the end. Same matching as notesTerms.",
+      "description": "Groups of platforms you do not use, as Name: word, word; Name: word (fork). An entry that names one, and none of notesPlatforms or notesTerms, or a tag that names one, moves to the folded 'Platforms you do not use' group at the bottom of /changelog, under its group's name. A tagged entry that names one stays in its tag's group, grey at the end. Same matching as notesTerms.",
       "default": "Windows: Windows, WSL, PowerShell; Apple: macOS, Mac, Apple, iOS, iPadOS, iPad, iPhone, Xcode; Mobile: mobile, Android; Cloud providers: Vertex, Bedrock, Foundry"
     },
     "notesPlatforms": {
       "type": "string",
       "title": "Release-note platforms you use",
-      "description": "The platforms you use, comma-separated, from linux, macos, windows, wsl, ios, android (fork). Empty marks no platform. They share one group near the top of /release-notes, titled with their names; each keeps an entry in place when it also names a platform in notesHidden, and is marked in the entries as notesPlatformMark says. Any other name stops the mod with a message naming this option.",
+      "description": "The platforms you use, comma-separated, from linux, macos, windows, wsl, ios, android (fork). Empty marks no platform. They share one group near the top of /changelog, titled with their names; each keeps an entry in place when it also names a platform in notesHidden, and is marked in the entries as notesPlatformMark says. Any other name stops the mod with a message naming this option.",
       "default": ""
     },
     "notesPlatformMark": {
       "type": "string",
       "title": "Release-note platform mark",
-      "description": "How your notesPlatforms names are marked in /release-notes, as look:color (fork). look is bold, badge, tint (in the color, on it softened into the background) or underline; color a theme color name such as accent, or a color such as #e5c07b.",
+      "description": "How your notesPlatforms names are marked in /changelog, as look:color (fork). look is bold, badge, tint (in the color, on it softened into the background) or underline; color a theme color name such as accent, or a color such as #e5c07b.",
       "default": "tint:accent"
     },
     "notesCommandColor": {
       "type": "string",
       "title": "Release-note /command color",
-      "description": "The theme color of slash commands such as /model in /release-notes (fork).",
+      "description": "The theme color of slash commands such as /model in /changelog (fork).",
       "default": "link",
       "options": ["link", "codeString", "emphasis", "codeFlag", "inlineCode"]
     },
     "notesKind": {
       "type": "string",
       "title": "Release-note kind of change",
-      "description": "How the kind of change (Added, Fixed, Improved, ...) reads in /release-notes (fork). column: the verb in a dim column. column-added: the same, Added in the notesAdded color. glyph: + ✓ ↑ ~ − ↻ dim in place of the bullet. glyph-added: the same, + and Added in the notesAdded color. glyph-column: the marks and the verb column, Added in the notesAdded color.",
+      "description": "How the kind of change (Added, Fixed, Improved, ...) reads in /changelog (fork). column: the verb in a dim column. column-added: the same, Added in the notesAdded color. glyph: + ✓ ↑ ~ − ↻ dim in place of the bullet. glyph-added: the same, + and Added in the notesAdded color. glyph-column: the marks and the verb column, Added in the notesAdded color.",
       "default": "glyph-column",
       "options": ["column", "column-added", "glyph", "glyph-added", "glyph-column"]
     },
     "notesTagStyle": {
       "type": "string",
       "title": "Release-note tags",
-      "description": "How an entry's tag (Self-hosted runner, Remote Control, ...) shows inside the subject it joined in /release-notes, in the platforms group when notesPlatforms names more than one, and in the group of platforms you do not use (fork). label: dim after the entry. sub: entries of one tag under a dim subheading, there under its group's name, as Cloud providers · Bedrock. lead: dim before the entry. none: not shown.",
+      "description": "How an entry's tag (Self-hosted runner, Remote Control, ...) shows inside the subject it joined in /changelog, in the platforms group when notesPlatforms names more than one, and in the group of platforms you do not use (fork). label: dim after the entry. sub: entries of one tag under a dim subheading, there under its group's name, as Cloud providers · Bedrock. lead: dim before the entry. none: not shown.",
       "default": "sub",
       "options": ["label", "sub", "lead", "none"]
     },
     "notesAdded": {
       "type": "string",
       "title": "Release-note Added entries",
-      "description": "How the + and the word Added stand out in /release-notes when notesKind marks Added (fork). green: the soft green of added diff lines. bright: the brighter green of code strings. strong: the soft green, bold.",
+      "description": "How the + and the word Added stand out in /changelog when notesKind marks Added (fork). green: the soft green of added diff lines. bright: the brighter green of code strings. strong: the soft green, bold.",
       "default": "green",
       "options": ["green", "bright", "strong"]
     },
     "notesSmallTags": {
       "type": "string",
       "title": "Release-note small tags",
-      "description": "Where a tag with no subject of its own goes in /release-notes (fork). own: a group of its own, however few entries it has. other: with one or two entries, into the group Other, under the tag name.",
+      "description": "Where a tag with no subject of its own goes in /changelog (fork). own: a group of its own, however few entries it has. other: with one or two entries, into the group Other, under the tag name.",
       "default": "own",
       "options": ["own", "other"]
     },
     "notesWidth": {
       "type": "string",
       "title": "Release-note width",
-      "description": "How wide /release-notes draws (fork). text: the entry text is as wide as reply text (proseWidth when proseCap is on), the kind of change and the [?] outside it. row: the whole row is as wide as reply text. full: the whole terminal width. Long entries wrap within it, their later lines indented by two columns; group lines are cut with … instead of wrapping.",
+      "description": "How wide /changelog draws (fork). text: the entry text is as wide as reply text (proseWidth when proseCap is on), the kind of change and the [?] outside it. row: the whole row is as wide as reply text. full: the whole terminal width. Long entries wrap within it, their later lines indented by two columns; group lines are cut with … instead of wrapping.",
       "default": "text",
       "options": ["text", "row", "full"]
     },
     "notesAsk": {
       "type": "string",
       "title": "Release-note [?] placement",
-      "description": "Where the [?] that asks Claude to explain an entry sits in /release-notes (fork). edge: in a column at the right edge of the notes. after: right after the entry's last word.",
+      "description": "Where the [?] that asks Claude to explain an entry sits in /changelog (fork). edge: in a column at the right edge of the notes. after: right after the entry's last word.",
       "default": "edge",
       "options": ["edge", "after"]
     }
