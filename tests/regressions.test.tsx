@@ -868,6 +868,13 @@ const LOOSE_HREFS = [
   'file:///C:/work/%D0%B7%D0%B0%D0%BC%D0%B5%D1%82%D0%BA%D0%B8/%D0%BF%D0%BB%D0%B0%D0%BD.md',
 ]
 
+const unixPath = (path: string): string => path.replace(/\\/g, '/').replace(/^[A-Za-z]:(?=\/work\/app\/)/, '')
+
+const statOf = (kind: 'file' | 'dir' = 'file') => ({ value: { kind, size: 1, mtimeMs: 0, isLink: false } })
+
+const fileAt = (on: On, path: string, exists: () => boolean = () => true) =>
+  on('fs.stat', (_, e, next) => (unixPath(e.path) !== path ? next(e) : exists() ? statOf() : { deny: `no such file ${path}` }))
+
 const onDisk = async ($: Engine, on: On) => {
   const stats: string[] = []
   let folder: string | undefined
@@ -878,10 +885,10 @@ const onDisk = async ($: Engine, on: On) => {
   on('fs.stat', (_, e, next) => {
     const seen = e.path.replace(/\\/g, '/')
     const relative = folder !== undefined && seen.startsWith(`${folder}/`) ? seen.slice(folder.length + 1) : undefined
-    const path = relative !== undefined && /^[A-Za-z]:\//.test(relative) ? relative : seen.replace(/^[A-Za-z]:(?=\/work\/app\/)/, '')
+    const path = relative !== undefined && /^[A-Za-z]:\//.test(relative) ? relative : unixPath(seen)
     if (!path.startsWith('/work/') && !path.startsWith('C:/work/')) return next(e)
     stats.push(path)
-    return ON_DISK.includes(path) ? { value: { kind: path.endsWith('guide') ? 'dir' as const : 'file' as const, size: 1, mtimeMs: 0, isLink: false } } : { deny: `no such file ${path}` }
+    return ON_DISK.includes(path) ? statOf(path.endsWith('guide') ? 'dir' : 'file') : { deny: `no such file ${path}` }
   })
   await $.classic.SessionStart({ source: 'startup' })
   return stats
@@ -906,12 +913,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-test('prose with slashes and missing paths draws as before once their stats land', async ($, on) => {
+test('prose with slashes and missing paths draws as before; their stats run after the draw', async ($, on) => {
   filesAt(on, '2.1.289')
   const clock = mock.clock(on)
   const stats = await onDisk($, on)
   if (!(await linksHttp($.ui.mount(mount('[/x](file:///x)'))))) return
   const ui = await $.ui.mount(mount(`${LOOSE}\n\n${NOT_PATHS}`, 400))
+  expect(stats).toEqual([])
   const before = shape(await ui.find({ type: 'Text', text: /^Not paths/ }))
   await clock.settle()
   expect(stats).toContain('/work/app/and/or')
@@ -949,7 +957,7 @@ test('a path named before a tool creates it links once the tool ran', async ($, 
   filesAt(on, '2.1.289')
   const clock = mock.clock(on)
   let made = false
-  on('fs.stat', (_, e, next) => (e.path.replace(/\\/g, '/').replace(/^[A-Za-z]:(?=\/work\/app\/)/, '') !== '/work/app/src/new.ts' ? next(e) : made ? { value: { kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false } } : { deny: 'no such file' }))
+  fileAt(on, '/work/app/src/new.ts', () => made)
   on('tool.call', () => {
     made = true
     return { result: 'ok', text: 'ok' }
@@ -964,6 +972,23 @@ test('a path named before a tool creates it links once the tool ran', async ($, 
   await clock.settle()
   expect((await done.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual(['file:///work/app/src/new.ts'])
   await done.unmount()
+})
+
+const REPORT = '/work/app/notes/R1.1a_reply_versions.pdf'
+
+test('a path with dotted numbers and underscores links in prose and as a whole code span; a ~/ path in code stays plain', async ($, on) => {
+  filesAt(on, '2.1.289')
+  const clock = mock.clock(on)
+  fileAt(on, REPORT)
+  if (!(await linksHttp($.ui.mount(mount('[/x](file:///x)'))))) return
+  const ui = await $.ui.mount(mount('The PDF is `notes/R1.1a_reply_versions.pdf`, also notes/R1.1a_reply_versions.pdf, not `~/notes/R1.1a_reply_versions.pdf`.'))
+  expect(await ui.findAll({ type: 'Link' })).toEqual([])
+  await clock.settle()
+  expect((await ui.findAll({ type: 'Link' })).map(l => [l.props.label, l.props.href])).toEqual([
+    ['notes/R1.1a_reply_versions.pdf', `file://${REPORT}`],
+    ['notes/R1.1a_reply_versions.pdf', `file://${REPORT}`],
+  ])
+  await ui.unmount()
 })
 
 test('a line number after a path stays out of its link with number colors off', { options: { highlightNumbers: false } }, async ($, on) => {

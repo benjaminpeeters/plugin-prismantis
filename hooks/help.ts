@@ -9,6 +9,7 @@ export const HINT = [
   'When a reply carries a numeric series or a flow that is easier to see than read, add a small diagram or chart with short labels, not a second picture of what a figure already shows.',
   'Skip diagrams and pictures for short or simple answers.',
   'Put any command or snippet the user may run or copy in a fenced block with a language tag, never inline code: fenced blocks get a copy button, inline code does not.',
+  'Write file paths in full, as ~/… or absolute paths and outside inline code, so they open on click.',
 ].join(' ')
 
 export const showcaseText = (themes: readonly string[]): string => `
