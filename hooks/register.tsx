@@ -39,7 +39,7 @@ import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, FOUND_SHAPE, ITEM_AT_ROW,
 import { NO_FLOW, closeWindow, continuesAt, endStep, markFlow, isStep, nextMarkOnly, openWindow, stepTexts, toolInWindow, withFlow } from './turns'
 import { renderLine } from './render-log'
 import type { Entry, NotesView, Release, Versions } from './notes'
-import { NOTES_COMMAND, NOTES_SEEN, PICK_ARG, PICK_CHOICES, entryPrompt, notesText, notesViewOf, patternsOf, pickReleases, releaseView, releasesOf, seenAfter, summaryPrompt, withNote } from './notes'
+import { NOTES_SHOWN, NOTES_RUN_ID, NOTES_SEEN, PICK_ARG, PICK_CHOICES, entryPrompt, notesText, notesViewOf, patternsOf, pickReleases, releaseView, releasesOf, seenAfter, summaryPrompt, withNote } from './notes'
 import type { Folds, Picker } from './notes-draw'
 import { drawNotes, paintOf } from './notes-draw'
 import { drawDiagrams } from './mermaid'
@@ -833,7 +833,7 @@ const readChangelog = async ($: EngineInterface, fresh: boolean): Promise<Change
   if (cached && !fresh) return cached
   const loaded = $.fs.read(path).then(
     (text: string) => ({ releases: releasesOf(text) }),
-    (err: unknown) => ({ error: `Cannot read Claude Code's changelog at ${path}: ${reasonOf(err)}. Claude Code saves it there when it fetches its release notes; set releaseNotes to false in /config for the built-in /${NOTES_COMMAND}.` }),
+    (err: unknown) => ({ error: `Cannot read Claude Code's changelog at ${path}: ${reasonOf(err)}. Claude Code saves it there when it fetches its release notes; set releaseNotes to false in /config for the built-in /${NOTES_SHOWN}.` }),
   )
   changelogs.set(path, loaded)
   return loaded
@@ -2411,7 +2411,7 @@ export const register: Register = (on, options) => {
     return { text: await setTheme($, picked, name) }
   })
 
-  if (style.releaseNotes) on('command.run', { command: NOTES_COMMAND }, async ($, e) => releaseNotes($, e.args))
+  if (style.releaseNotes) on('command.run', { command: NOTES_RUN_ID }, async ($, e) => releaseNotes($, e.args))
 
   on('ui.render', { component: 'TurnDuration' }, async ($, e) => {
     const at = style.clock === 'off' ? undefined : endedAt(await read($, turnEnds), e.props.durationMs, await firstDrawn($, e.requestId))
@@ -2512,7 +2512,7 @@ export const register: Register = (on, options) => {
     mirrored(style) && hasRtl(e.props.text) && opensLatin(e.props.text) ? next({ ...e, props: { ...e.props, text: ROW_MARK_TEXT + e.props.text } }) : next(e))
 
   on('ui.render', { component: 'CommandOutput' }, async ($, e, next) => {
-    const shown = e.props.command === NOTES_COMMAND && style.releaseNotes && !e.props.isErrored ? notesViewOf(e.props.text) : null
+    const shown = e.props.command === NOTES_SHOWN && style.releaseNotes && !e.props.isErrored ? notesViewOf(e.props.text) : null
     if (!shown) return next(e)
     const el = $.ui.resolve(e)
     const drawn = fit(e.viewport)

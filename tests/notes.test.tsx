@@ -161,7 +161,7 @@ const changelogAt = (on: On, text: string | null) => {
   return reads
 }
 
-const run = (args: string, command = 'changelog') => ({ command, args, origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 120 } })
+const run = (args: string, command = 'release-notes') => ({ command, args, origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 120 } })
 
 test('/changelog answers in place of the built-in, from the cached changelog, and remembers the newest shown', async ($, on) => {
   const reads = changelogAt(on, CHANGELOG)
@@ -182,7 +182,7 @@ test('/changelog says so when the changelog cannot be read', async ($, on) => {
 
 test('/changelog is left to Claude Code when releaseNotes is off', { options: { releaseNotes: false } }, async ($, on) => {
   changelogAt(on, CHANGELOG)
-  on('command.run', { command: 'changelog' }, () => ({ text: 'built-in' }))
+  on('command.run', { command: 'release-notes' }, () => ({ text: 'built-in' }))
   expect((await $.command.run(run(''))).text).toBe('built-in')
 })
 
@@ -203,6 +203,16 @@ const output = (text: string, columns = 120, surface: 'terminal' | 'desktop' = '
   component: 'CommandOutput' as const,
   props: { command: 'changelog', args: '', text: `prismantis: ${text}\n`, isErrored: false },
   viewport: { columns, rows: 200 },
+})
+
+test('/changelog and /release-notes both run as release-notes, as Claude Code 2.1.345 names them, and that run is answered', async ($, on) => {
+  changelogAt(on, CHANGELOG)
+  expect((await $.command.run(run('', 'release-notes'))).text?.split('\n')[0]).toBe(`${NOTES_TITLE} · 2.1.12, the newest`)
+})
+
+test('a run named changelog is not answered: Claude Code names the run release-notes, so a hook on changelog never hears it', async ($, on) => {
+  changelogAt(on, CHANGELOG)
+  await expect($.command.run(run('', 'changelog'))).rejects.toThrow(/no implementation for command\.run/)
 })
 
 const mountNotes = async ($: Engine, on: On, surface: 'terminal' | 'desktop' = 'terminal') => {

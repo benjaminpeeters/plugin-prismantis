@@ -2,7 +2,7 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { FoldState } from '../types'
 import type { Entry, Group, NotesAdded, NotesKind, NotesLook, NotesView, NotesWidth, Patterns, Span, TermLook, TermPattern } from './notes'
-import { CHANGE_VERBS, NOTES_COMMAND, NOTES_TITLE, groupKey, groupsOf, hiddenSub, isAdded, isGrey, isHidden, marksOf, mentionsOf, nextFold, pinned, spansOf } from './notes'
+import { CHANGE_VERBS, NOTES_SHOWN, NOTES_TITLE, groupKey, groupsOf, hiddenSub, isAdded, isGrey, isHidden, marksOf, mentionsOf, nextFold, pinned, spansOf } from './notes'
 import { fitText, glyphButton, markText, width, wrapRanges } from './render'
 import type { Style, Theme } from './theme'
 
@@ -280,7 +280,7 @@ const drawNavigation = (el: ElementTable, paint: Paint, view: NotesView, at: 'he
       <Text bold color={t.accent}>{shown}</Text>
       {picker && newer ? <Button key={`${at}.newer`} variant="secondary" label={`${newer} ›`} onPress={() => picker.pick(newer)} /> : null}
       {picker && newest ? <Button key={`${at}.newest`} variant="secondary" label={`newest ${newest} »`} onPress={() => picker.pick(newest)} /> : null}
-      {picker ? <Text color={t.codeComment}>{`or /${NOTES_COMMAND} pick`}</Text> : null}
+      {picker ? <Text color={t.codeComment}>{`or /${NOTES_SHOWN} pick`}</Text> : null}
       {picker && at === 'foot' ? <Button key="foot.top" variant="secondary" label="↑ top" onPress={() => picker.top()} /> : null}
       {note && at === 'head' ? <Text color={t.codeComment} wrap="wrap">{`· ${note}`}</Text> : null}
       {summaryButton(el, paint, at)}

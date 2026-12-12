@@ -3,7 +3,9 @@ import { doubled } from './places'
 import type { MarkLook } from './render'
 import type { Theme } from './theme'
 
-export const NOTES_COMMAND = 'changelog'
+export const NOTES_SHOWN = 'changelog'
+
+export const NOTES_RUN_ID = 'release-notes'
 
 export const NOTES_COMMAND_COLORS = ['link', 'codeString', 'emphasis', 'codeFlag', 'inlineCode'] as const
 
@@ -112,9 +114,9 @@ export const pickReleases = (all: Release[], arg: string, seen: string | undefin
   }
   if (seen === undefined) return { ok: true, releases: [newest], heading: headingOf(newest.version, 'the newest') }
   const unseen = all.filter(r => isNewer(r.version, seen))
-  if (unseen.length === 0) return { ok: true, releases: [newest], heading: headingOf(newest.version, `the newest; nothing newer since /${NOTES_COMMAND} showed it`) }
+  if (unseen.length === 0) return { ok: true, releases: [newest], heading: headingOf(newest.version, `the newest; nothing newer since /${NOTES_SHOWN} showed it`) }
   const shown = unseen.slice(0, NOTES_CAP)
-  const since = `since ${seen}, the newest /${NOTES_COMMAND} has shown you`
+  const since = `since ${seen}, the newest /${NOTES_SHOWN} has shown you`
   const versions = unseen.length === 1 ? '1 version' : `${unseen.length} versions`
   const count = unseen.length > NOTES_CAP ? `the ${NOTES_CAP} newest of ${versions} ${since}` : `${versions} ${since}`
   return { ok: true, releases: shown, heading: headingOf(span(shown), count) }
