@@ -129,6 +129,9 @@ declare module 'claude-code' {
       turnEnds: { durationMs: number; at: number }[]
       replies: { durationMs: number; at: number; text: string }[]
       turnSteps: Record<string, true>
+      handedOver: Record<string, string[]>
+      reminderPending: string[]
+      reminderTurns: string[]
       turnWindows: TurnWindow[]
       markFlow: MarkFlow
       continuingSteps: ContinuingStep[]

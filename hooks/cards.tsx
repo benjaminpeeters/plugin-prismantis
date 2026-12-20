@@ -36,7 +36,7 @@ export type CardTools = { copy: CopyButton; run: RunButton; ask: AskButton; fill
 
 export type RunCardTools = CardTools & { entryRun: (e: CardEntry, frame: EntryFrame) => EntryRun }
 
-const SLASH_NAME = '/([\\w:-]+)'
+export const SLASH_NAME = '/([\\w:-]+)'
 
 export const SLASH = new RegExp(`^${SLASH_NAME}(?:\\s+([\\s\\S]*))?$`)
 

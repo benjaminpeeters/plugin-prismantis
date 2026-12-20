@@ -503,7 +503,7 @@
     "handoff": {
       "type": "boolean",
       "title": "Hand-off cards",
-      "description": "Draw what Claude hands you to run as cards: the handoff tool's card where Claude calls it, and ```handoff blocks (CLAUDE: and CMD: entries) as one card at the end of the reply. Entries keep the order written, each with a copy icon and a ? that asks Claude to explain it; a one-line slash command for this session also gets a ▷ that runs it. A block with any problem is not drawn as a card: it stays code, under a red line per problem and one naming where the format is. Off registers no handoff tool and leaves the blocks as code.",
+      "description": "Draw what Claude hands you to run as cards: the handoff tool's card where Claude calls it, and ```handoff blocks (CLAUDE: and CMD: entries) as one card at the end of the reply. Entries keep the order written, each with a copy icon and a ? that asks Claude to explain it; a one-line slash command for this session also gets a ▷ that runs it. A block with any problem is not drawn as a card: it stays code, under a red line per problem and one naming where the format is. A reply that names a slash command of this session outside a card (in its text, inline code or at the start of a code line), and did not hand it over in the same turn (through the handoff tool, a claude step of the steps tool or a CLAUDE: entry of a ```handoff block), gets one prismantis prompt asking Claude to hand it over or say it was only mentioned; the reply to that prompt is not checked. Off registers no handoff tool, leaves the blocks as code and checks nothing.",
       "default": true
     },
     "handoffLayout": {

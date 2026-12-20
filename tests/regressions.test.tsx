@@ -371,6 +371,8 @@ test('the help screen shows every element prismantis draws', async () => {
   expect(showcaseText([])).toContain('Claude calls the `handoff` tool for a Claude Code input')
   expect(showcaseText([])).toContain('? (asks Claude to explain it)')
   expect(showcaseText([])).toContain('a command past `handoffFold` screen lines folds under show full command')
+  expect(showcaseText([])).toContain('names a slash command of this session outside a card (/compact in its text or in inline code, or at the start of a line in a code block) gets one prismantis reminder')
+  expect(showcaseText([])).toContain('counts as given (through the handoff tool, a claude step of the steps tool or a `CLAUDE:` entry of a handoff block)')
   expect(showcaseText([])).toContain('`handoffLayout`, `handoffIndent`, `handoffPrompt`, `handoffHighlight` and `handoffBand`')
   expect(helpText([])).toContain('| `/changelog [version]` |')
   expect(showcaseText([])).toContain('| `/changelog [version]` |')

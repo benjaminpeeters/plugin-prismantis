@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { CommandRunResult, EngineInterface, PluginOptions, PromptOrigin, PromptSubmitInput, Register, RenderElement, RenderSurface, SessionMessage } from 'claude-code'
+import type { CommandRunResult, EngineInterface, PluginOptions, PromptOrigin, PromptSubmitInput, Register, RenderElement, RenderSurface, SessionMessage, TurnCompleteInput, TurnStepToolUse } from 'claude-code'
 
 import { clockText, endedAt, promptKey, sentAt, turnOf, withRecord, withReply } from './clock'
 import type { Formula } from './latex'
@@ -17,11 +17,14 @@ import type { AskButton, DetailsFold, EntryPin, FillButton, RunButton, RunTarget
 import { RUN_PURPLE, accentOf, cardGlyph } from './cards'
 import type { Handoff, HandoffCard } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
+import type { HandedOver } from './handoff-check'
+import { handedCommands, handoffReminder, scanReply, unhanded, withHanded } from './handoff-check'
 import type { BackgroundShellRun, MarkedFace, ShellAction, ShellButton, ShellTools } from './runs'
 import { RUN_CLOSE_TEXT, drawLiveRun, heldText, heldTool, liveChrome, liveRunLines, moveButtons, moveFace } from './runs'
 import type { Afterwards, Launcher, PanePlan, TerminalRunner } from './shell'
 import { DETACHERS, LAUNCHER_NAMES, NO_DETACHER, NO_PARTIAL, LIST_ARGV, MACOS_LAUNCHER, backgroundArgv, customArgv, gotoArgv, isIdleShell, paneArgv, paneIdOf, panePlan, pathDirs, psArgv, reuseLine, posixShell, runFiles, runScript, runsDir, sendTextArgv, statusEnds, tabArgv, terminalArgv, windowArgv, withPiece, withRest, runnerWord } from './shell'
 import type { Opening, PlaceKind, Places } from './places'
+import { without } from './places'
 import type { BandSite, BackgroundEnding, ContinuingStep, FoldState, LostEnding, OpenFound, OpenItem, OpenMarks, RunFiles, RunMark, RunView, RunningRun, ShellRun, TerminalEnding, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
 import type { StepProblem, StepSet, StepTools } from './steps'
 import { STEPS_SAMPLE, STEPS_TOOL, STEPS_TOOL_SPEC, cycled, drawSteps, statusKey, stepsOpenings, stepsResult, toolSteps } from './steps'
@@ -144,6 +147,9 @@ const sent = atom({ plugin: 'prismantis', key: 'sent' } as const, [])
 const turnEnds = atom({ plugin: 'prismantis', key: 'turnEnds' } as const, [])
 const replies = atom({ plugin: 'prismantis', key: 'replies' } as const, [])
 const turnSteps = atom({ plugin: 'prismantis', key: 'turnSteps' } as const, {} as Record<string, true>)
+const handedOver = atom({ plugin: 'prismantis', key: 'handedOver' } as const, {} as HandedOver)
+const reminderPending = atom({ plugin: 'prismantis', key: 'reminderPending' } as const, [] as string[])
+const reminderTurns = atom({ plugin: 'prismantis', key: 'reminderTurns' } as const, [] as string[])
 const turnWindows = atom({ plugin: 'prismantis', key: 'turnWindows' } as const, [] as TurnWindow[])
 const setupAt = atom({ plugin: 'prismantis', key: 'setupAt' } as const, 0)
 const setupFocus = atom({ plugin: 'prismantis', key: 'setupFocus' } as const, '')
@@ -1492,6 +1498,59 @@ const findOpen = async ($: EngineInterface, style: Style): Promise<void> => {
   await notePins($, found.pins)
 }
 
+type EndedTurn = Pick<TurnCompleteInput, 'turnId' | 'answer' | 'reason' | 'agentId'>
+
+const noteHanded = async ($: EngineInterface, turnId: string, uses: readonly TurnStepToolUse[]): Promise<void> => {
+  const names = handedCommands(uses)
+  if (names.length) await update($, handedOver, kept => withHanded(kept, turnId, names))
+}
+
+const withoutOne = (list: readonly string[], item: string): string[] => {
+  const at = list.indexOf(item)
+  return at < 0 ? [...list] : [...list.slice(0, at), ...list.slice(at + 1)]
+}
+
+const openTurnMarks = async ($: EngineInterface, style: Style, turn: { turnId: string; text: string; agentId?: string | undefined }): Promise<void> => {
+  if (!style.handoff || turn.agentId !== undefined) return
+  const stale = Object.keys(await read($, handedOver)).filter(id => id !== turn.turnId)
+  if (stale.length) await update($, handedOver, kept => Object.fromEntries(Object.entries(kept).filter(([id]) => id === turn.turnId)))
+  const sent = (await read($, reminderPending)).find(reminder => turn.text.includes(reminder))
+  if (sent === undefined) return
+  await update($, reminderPending, pending => withoutOne(pending, sent))
+  await update($, reminderTurns, ids => [...ids, turn.turnId])
+}
+
+const sendReminder = async ($: EngineInterface, names: readonly string[]): Promise<void> => {
+  const text = handoffReminder(names)
+  await update($, reminderPending, pending => [...pending, text])
+  const failed = async (reason: string) => {
+    await update($, reminderPending, pending => withoutOne(pending, text))
+    $.ui.toast(`prismantis: could not remind Claude to hand over ${names.map(name => `/${name}`).join(', ')}: ${reason}`)
+  }
+  void $.prompt.submit({ text }).then(
+    result => (result.drop === undefined ? undefined : failed(result.drop)),
+    (err: unknown) => failed(reasonOf(err)),
+  )
+}
+
+const takeTurnMarks = async ($: EngineInterface, turnId: string): Promise<{ handed: string[]; reminded: boolean }> => {
+  const handed = (await read($, handedOver))[turnId]
+  const reminded = (await read($, reminderTurns)).includes(turnId)
+  if (handed !== undefined) await update($, handedOver, kept => without(kept, turnId))
+  if (reminded) await update($, reminderTurns, ids => ids.filter(id => id !== turnId))
+  return { handed: handed ?? [], reminded }
+}
+
+const checkHandedOver = async ($: EngineInterface, style: Style, turn: EndedTurn): Promise<void> => {
+  if (!style.handoff || turn.agentId !== undefined) return
+  const { handed, reminded } = await takeTurnMarks($, turn.turnId)
+  if (reminded || turn.reason !== 'answer') return
+  const reply = scanReply(turn.answer)
+  if (!reply.named.length) return
+  const missed = unhanded(reply.named, await $.command.list(), [...handed, ...reply.handed])
+  if (missed.length) await sendReminder($, missed)
+}
+
 const settleTurn = async ($: EngineInterface, style: Style, markOnly: Map<string, boolean>, turn: { turnId: string; agentId?: string | undefined }): Promise<void> => {
   await settleFlow($, style, markOnly, turn)
   if (turn.agentId === undefined) await findOpen($, style)
@@ -2369,6 +2428,7 @@ export const register: Register = (on, options) => {
     const at = await $.clock.now()
     if (continues) await update($, continuingSteps, list => withRecord(list, { turnId: e.turnId, index: e.index, at }))
     const step = yield* next(e)
+    if (style.handoff && e.agentId === undefined) await noteHanded($, e.turnId, step.toolUses)
     const text = step.answer.trim()
     if (continues) await endContinuingStep($, e.turnId, e.index)
     if (continues && text) await noteContinued($, text)
@@ -2506,6 +2566,7 @@ export const register: Register = (on, options) => {
 
   on('turn.start', async ($, e, next) => {
     if (style.stepMark && e.agentId === undefined) await moveWindow($, (windows, at) => openWindow(windows, e.turnId, at))
+    await openTurnMarks($, style, e)
     const started = await next(e)
     if (e.agentId === undefined) await findOpen($, style)
     return started
@@ -2521,6 +2582,7 @@ export const register: Register = (on, options) => {
     const done = await next(e)
     if (style.stepMark && e.agentId === undefined) await moveWindow($, (windows, at) => closeWindow(windows, e.turnId, at))
     await settleTurn($, style, markOnly, e)
+    await checkHandedOver($, style, e)
     return done
   })
 
