@@ -87,10 +87,10 @@ const PANES = JSON.stringify([
 ])
 
 test('each runner is its own switch, drawn in a fixed order; a custom command adds its button; a bad name fails loudly', () => {
-  expect(resolveStyle(DEFAULTS).handoffRun).toEqual({ runners: [{ kind: 'pane' }, { kind: 'window' }, { kind: 'background' }], look: 'fill', frameShape: 'single', frameColor: 'dim', fill: 'coal', numbers: 'dotted', status: 'tint', line: 'brief', placeMark: 'purple', more: 'tail', moves: 'status', glyphs: 'tees', words: 'plain', click: 'all', paneClose: 'stay' })
+  expect(resolveStyle(DEFAULTS).handoffRun).toEqual({ runners: [{ kind: 'pane' }, { kind: 'window' }, { kind: 'background' }], look: 'fill', frameShape: 'single', frameColor: 'dim', fill: 'coal', numbers: 'dotted', status: 'tint', line: 'brief', placeMark: 'purple', more: 'tail', moves: 'status', glyphs: 'tees', words: 'plain', click: 'all', paneClose: 'stay', failed: 'keep' })
   expect(resolveStyle({ ...DEFAULTS, handoffRunWindow: false }).handoffRun.runners.map(r => r.kind)).toEqual(['pane', 'background'])
   expect(resolveStyle({ ...DEFAULTS, ...ALL }).handoffRun.runners.map(r => r.kind)).toEqual(['pane', 'tab', 'window', 'background'])
-  expect(resolveStyle({ ...DEFAULTS, ...NONE, handoffRunCommand: 'wezterm-dropdown spawn --cwd {cwd} --', handoffRunName: 'drop' }).handoffRun).toEqual({ runners: [{ kind: 'custom', template: ['wezterm-dropdown', 'spawn', '--cwd', '{cwd}', '--'], name: 'drop' }], look: 'fill', frameShape: 'single', frameColor: 'dim', fill: 'coal', numbers: 'dotted', status: 'tint', line: 'brief', placeMark: 'purple', more: 'tail', moves: 'status', glyphs: 'tees', words: 'plain', click: 'all', paneClose: 'stay' })
+  expect(resolveStyle({ ...DEFAULTS, ...NONE, handoffRunCommand: 'wezterm-dropdown spawn --cwd {cwd} --', handoffRunName: 'drop' }).handoffRun).toEqual({ runners: [{ kind: 'custom', template: ['wezterm-dropdown', 'spawn', '--cwd', '{cwd}', '--'], name: 'drop' }], look: 'fill', frameShape: 'single', frameColor: 'dim', fill: 'coal', numbers: 'dotted', status: 'tint', line: 'brief', placeMark: 'purple', more: 'tail', moves: 'status', glyphs: 'tees', words: 'plain', click: 'all', paneClose: 'stay', failed: 'keep' })
   expect(() => resolveStyle({ ...DEFAULTS, handoffRunCommand: 'x --', handoffRunName: 'two words' })).toThrow(/handoffRunName must be one word/)
   expect(() => resolveStyle({ ...DEFAULTS, handoffRunWindow: 'yes' })).toThrow(/handoffRunWindow must be true or false/)
 })
@@ -503,6 +503,8 @@ test('handoffRunLook fill puts the lines on the handoffRunFill colour, frame in 
   expect(() => resolveStyle({ ...DEFAULTS, handoffRunClick: 'open' })).toThrow(/handoffRunClick must be one of all, none, fold/)
   expect(() => resolveStyle({ ...DEFAULTS, handoffRunNumbers: 'on' })).toThrow(/handoffRunNumbers must be one of dotted, off, bar, thin/)
   expect(() => resolveStyle({ ...DEFAULTS, handoffRunPaneClose: 'never' })).toThrow(/handoffRunPaneClose must be one of stay, close/)
+  expect(() => resolveStyle({ ...DEFAULTS, handoffRunFailed: 'never' })).toThrow(/handoffRunFailed must be one of keep, close/)
+  expect(resolveStyle({ ...DEFAULTS, handoffRunFailed: 'close' }).handoffRun.failed).toBe('close')
 })
 
 test('the terminal blacks are near-black fills, the same in every coloured preset; night darkens the theme background; mono has none', () => {

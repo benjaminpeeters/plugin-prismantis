@@ -13,14 +13,14 @@ import type { DiffPalette } from './diff-palettes'
 import { DIFF_PALETTES, DIFFS_TEXT, paletteOptions } from './diff-palettes'
 import { COMPACT_STEPS, NOTHING_TO_COMPACT, RESUME_PROMPT, keptLine, keptMessages, pinnedOutside, withGuidance } from './compaction'
 import { drawDraft, isDraftLang } from './draft'
-import type { AskButton, DetailsFold, FillButton, RunButton, RunTarget, SlashCommand } from './cards'
+import type { AskButton, DetailsFold, EntryPin, FillButton, RunButton, RunTarget, SlashCommand } from './cards'
 import { RUN_PURPLE, accentOf, cardGlyph } from './cards'
 import type { Handoff, HandoffCard } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
 import type { BackgroundShellRun, MarkedFace, ShellAction, ShellButton, ShellTools } from './runs'
 import { RUN_CLOSE_TEXT, drawLiveRun, heldText, heldTool, liveChrome, liveRunLines, moveButtons, moveFace } from './runs'
 import type { Afterwards, Launcher, PanePlan, TerminalRunner } from './shell'
-import { DETACHERS, LAUNCHER_NAMES, NO_DETACHER, NO_PARTIAL, LIST_ARGV, MACOS_LAUNCHER, backgroundArgv, customArgv, gotoArgv, isIdleShell, paneArgv, paneIdOf, panePlan, pathDirs, psArgv, reuseLine, posixShell, runFiles, runScript, runsDir, sendTextArgv, statusEnds, tabArgv, terminalArgv, windowArgv, withPiece, withRest } from './shell'
+import { DETACHERS, LAUNCHER_NAMES, NO_DETACHER, NO_PARTIAL, LIST_ARGV, MACOS_LAUNCHER, backgroundArgv, customArgv, gotoArgv, isIdleShell, paneArgv, paneIdOf, panePlan, pathDirs, psArgv, reuseLine, posixShell, runFiles, runScript, runsDir, sendTextArgv, statusEnds, tabArgv, terminalArgv, windowArgv, withPiece, withRest, runnerWord } from './shell'
 import type { Opening, PlaceKind, Places } from './places'
 import type { BandSite, BackgroundEnding, ContinuingStep, FoldState, LostEnding, OpenFound, OpenItem, OpenMarks, RunFiles, RunMark, RunView, RunningRun, ShellRun, TerminalEnding, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
 import type { StepProblem, StepSet, StepTools } from './steps'
@@ -31,11 +31,11 @@ import type { BandActions, BandCommand, BandPress, BandView } from './trial-band
 import { BAND_KEYS, bandKey, drawTrialForm, missingTrial, stepRing } from './trial-band'
 import type { FormRows, ItemActs, ItemRow, ItemsView } from './open-band'
 import { FOLDED_ROWS, HEAD_ONLY_ROWS, answerPrompt, drawAnswerMark, drawOpenBand, reminderPrompt, withoutLead } from './open-band'
-import type { Asks, BandItem, Done, ItemStamp } from './open-items'
+import type { Asks, BandItem, ItemStamp, RunOutput, WaitingUse } from './open-items'
 import type { PinEvent } from './pins'
-import type { PinItem } from '../types'
-import { PIN_ROW, drawReplyIcon, isPinOpen, pinOf, pinOff, pinnedAgain, pinnedReplies, pinsFrom, replyInk } from './pins'
-import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, FOUND_SHAPE, ITEM_AT_ROW, NOTHING_FOUND, NO_MARKS, NO_QUESTION_WAITING, OPEN_SHAPE, RECEIVED_ROW, RESOLVE_RESULT, RESOLVE_TOOL, RESOLVE_TOOL_SPEC, allWaiting, answersFrom, receivedFrom, receivedRow, broughtBack, closedIds, matchedItems, openTests, questionNote, questionsIn, stampsFrom, timesOfItems, toggledMore, toolAnswer, unansweredKey, toolResolve, unknownItem, commandItems, isHandled, isKeyedByUser, isSentForUser, readOrigin, undeclaredOriginNotice, withAsked, withQuestionNote, withClosedAll, withCopied, withDismissed, withRetired, withUnpinned } from './open-items'
+import type { CommandItem, PinItem, ShellRunner } from '../types'
+import { PIN_GLYPH, PIN_ROW, commandPinLabel, commandPinOf, commandPinOff, drawReplyIcon, isPinOpen, pinInk, pinOf, pinOff, pinOffOf, pinnedAgain, pinnedSubjects, pinsFrom, replyInk } from './pins'
+import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, FOUND_SHAPE, ITEM_AT_ROW, NOTHING_FOUND, NO_MARKS, NO_QUESTION_WAITING, OPEN_SHAPE, RECEIVED_ROW, RESOLVE_RESULT, RESOLVE_TOOL, RESOLVE_TOOL_SPEC, allWaiting, answersFrom, receivedFrom, receivedRow, broughtBack, closedIds, matchedItems, openTests, questionNote, questionsIn, stampsFrom, timesOfItems, toggledMore, toolAnswer, unansweredKey, toolResolve, unknownItem, commandItems, commandsWithPins, isKeyedByUser, FAILED_ROW, RAN_ROW, failedRow, failuresFrom, failureReport, ranFrom, ranItem, ranRow, isSentForUser, readOrigin, undeclaredOriginNotice, withAsked, withQuestionNote, withClosedAll, withCopied, withRetired, withRowClosed } from './open-items'
 import { NO_FLOW, closeWindow, continuesAt, endStep, markFlow, isStep, nextMarkOnly, openWindow, stepTexts, toolInWindow, withFlow } from './turns'
 import { renderLine } from './render-log'
 import type { Entry, NotesView, Release, Versions } from './notes'
@@ -219,6 +219,7 @@ const markRun = ($: EngineInterface, mark: string, result: RunMark) =>
 
 const runButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, glyph: string, slash: SlashCommand, { line, key, mark }: RunTarget): RenderElement => {
   const press = async () => {
+    await noteRan($, mark)
     const failure = await $.command.run(slash).then(() => null, reasonOf)
     await markRun($, mark, failure === null ? 'ran' : 'failed')
     if (failure !== null) $.ui.toast(`Could not run ${line}: ${failure}`)
@@ -295,7 +296,7 @@ const dropRunsDir = async ($: EngineInterface, session: string): Promise<void> =
 const openRuns = (all: Readonly<Record<string, readonly ShellRun[]>>) =>
   Object.entries(all).flatMap(([mark, list]) => list.filter(r => r.state === 'running').map(run => ({ mark, run })))
 
-const tickShell = async ($: EngineInterface): Promise<void> => {
+const tickShell = async ($: EngineInterface, style: Style): Promise<void> => {
   const open = openRuns(await read($, shellRuns))
   if (!open.length) {
     shellLive.ticker?.cancel()
@@ -314,12 +315,39 @@ const tickShell = async ($: EngineInterface): Promise<void> => {
       continue
     }
     const end = statusEnds(await $.fs.read(file)).get(run.id)
-    if (end !== undefined) await endTerminal($, mark, run.id, end === 'closed' ? { ending: 'closed' } : { ending: 'exit', code: end })
+    if (end === undefined) continue
+    await endTerminal($, mark, run.id, end === 'closed' ? { ending: 'closed' } : { ending: 'exit', code: end })
+    if (end !== 'closed') await noteExit($, style, { mark, code: end, runner: run.runner, command: run.command, output: null })
   }
 }
 
-const watchShell = ($: EngineInterface) => {
-  shellLive.ticker ??= $.clock.every(1000, () => void tickShell($).catch((err: unknown) => $.ui.toast(`Could not check the runs: ${reasonOf(err)}`)))
+const watchShell = ($: EngineInterface, style: Style) => {
+  shellLive.ticker ??= $.clock.every(1000, () => void tickShell($, style).catch((err: unknown) => $.ui.toast(`Could not check the runs: ${reasonOf(err)}`)))
+}
+
+type ExitBase = { mark: string; code: number; command: string }
+
+type Exit = (ExitBase & { runner: 'background'; output: RunOutput }) | (ExitBase & { runner: Exclude<ShellRunner, 'background'>; output: null })
+
+const runPlace = (style: Style, kind: ShellRunner): string => {
+  const runner = style.handoffRun.runners.find(r => r.kind === kind)
+  if (runner === undefined) throw new Error(`a ${kind} run ended, but no ${kind} runner is switched on to name it by`)
+  return `▷ ${runnerWord(runner)}`
+}
+
+const keepFailure = async ($: EngineInterface, style: Style, exit: Exit): Promise<void> => {
+  const item = ranItem((await read($, openFound)).commands, exit.mark)
+  if (item === undefined) return
+  const kept = await $.session.append({ message: { ...failedRow(item.id, await $.clock.now(), exit.code), name: 'prismantis.failed' satisfies typeof FAILED_ROW } })
+  if (kept.deny !== undefined) throw new Error(`the failure of ${item.command.split('\n')[0]} was not kept in the session: ${kept.deny}`)
+  await update($, openFound, found => ({ ...found, failed: { ...found.failed, [item.id]: exit.code } }))
+  void $.prompt.submit({ text: failureReport({ command: exit.command, code: exit.code, place: runPlace(style, exit.runner), output: exit.output }) }).catch((err: unknown) => $.ui.toast(`Could not report the failure of ${exit.command.split('\n')[0]} to Claude: ${reasonOf(err)}`))
+}
+
+const noteExit = async ($: EngineInterface, style: Style, exit: Exit): Promise<void> => {
+  if (style.handoffRun.failed !== 'keep') return
+  if (exit.code === 0) return noteRan($, exit.mark)
+  await keepFailure($, style, exit).catch((err: unknown) => $.ui.toast(`Could not keep or report the failure of ${exit.command.split('\n')[0]}: ${reasonOf(err)}`))
 }
 
 const backgroundEnding = (ended: { code: number | null; signal: string | null }, stopped: boolean): BackgroundEnding => {
@@ -363,9 +391,11 @@ const startBackground = async ($: EngineInterface, style: Style, mark: string, b
     shellLive.stopping.delete(base.id)
   }
   finished = true
-  await storeOutput($, mark, withRest(run, partial))
+  const rest = withRest(run, partial)
+  await storeOutput($, mark, rest)
   await endBackground($, mark, base.id, ending)
   await settleRunPane($, style, base.id)
+  if (ending.ending === 'exit') await noteExit($, style, { mark, code: ending.code, runner: 'background', command: base.command, output: { lines: rest.output.map(line => line.text), total: rest.lineCount } })
 }
 
 const RUN_PANE = 'prismantis-run'
@@ -485,7 +515,8 @@ const startShellRun = async ($: EngineInterface, style: Style, action: Extract<S
     await addRun($, mark, base)
     if (shell === null) return unstarted($, end, 'run', problem)
     if (!(await canDetach($))) return unstarted($, end, 'run', NO_DETACHER)
-    watchShell($)
+    watchShell($, style)
+    await noteRan($, mark)
     void startBackground($, style, mark, base, shell).catch((err: unknown) => $.ui.toast(`Could not follow ${command.split('\n')[0]}: ${reasonOf(err)}`))
     return
   }
@@ -503,7 +534,8 @@ const startShellRun = async ($: EngineInterface, style: Style, action: Extract<S
   if (opened.exitCode !== 0) return failed(opened.stderr.trim().split('\n').at(-1) || `${opening.argv[0]} ended with ${opened.exitCode}`)
   const pane = opening.pane === 'known' ? opening.id : opening.pane === 'stdout' ? paneIdOf(opened.stdout) : undefined
   if (pane !== undefined) await withRunning($, mark, id, r => (r.runner === 'background' ? r : { ...r, pane }))
-  watchShell($)
+  watchShell($, style)
+  await noteRan($, mark)
 }
 
 const stopShellRun = async ($: EngineInterface, id: string): Promise<void> => {
@@ -536,10 +568,10 @@ const pressShell = async ($: EngineInterface, style: Style, action: ShellAction)
   }
 }
 
-const settleOrphans = async ($: EngineInterface): Promise<void> => {
+const settleOrphans = async ($: EngineInterface, style: Style): Promise<void> => {
   const open = openRuns(await read($, shellRuns))
   for (const { mark, run } of open) if (run.runner === 'background' && !shellLive.streams.has(run.id)) await endBackground($, mark, run.id, { ending: 'lost', error: 'prismantis reloaded' })
-  if (open.some(o => o.run.runner !== 'background')) watchShell($)
+  if (open.some(o => o.run.runner !== 'background')) watchShell($, style)
 }
 
 const isStepRow = async ($: EngineInterface, style: Style, requestId: string, text: string, isSummary: boolean, continued: boolean): Promise<boolean> => {
@@ -1007,10 +1039,10 @@ const replyShell = (notes: ReplyNotes | undefined): ShellNotes | null => (notes 
 
 const readShell = async ($: EngineInterface): Promise<ShellNotes> => ({ runs: await read($, shellRuns) })
 
-const handoffCard = (buttons: ReturnType<typeof cardButtons>, fold: DetailsFold, runs: Readonly<Record<string, RunMark>>, scope: string, places: readonly string[], shell: ShellNotes | null): HandoffCard => {
+const handoffCard = (buttons: ReturnType<typeof cardButtons>, fold: DetailsFold, runs: Readonly<Record<string, RunMark>>, scope: string, places: readonly string[], shell: ShellNotes | null, pin: EntryPin | null): HandoffCard => {
   const { copy: labelledCopy, icon: iconCopy, run, ask, fill, shell: button } = buttons
   const tools: ShellTools | null = shell === null ? null : { ...shell, button }
-  return { copy: iconCopy, copyAll: labelledCopy, run, ask, fill, fold, marks: runs, scope, places, shell: tools }
+  return { copy: iconCopy, copyAll: labelledCopy, run, ask, fill, fold, marks: runs, scope, places, shell: tools, pin }
 }
 
 const CARD_INDENT = 2
@@ -1275,7 +1307,7 @@ const unpinRows = async ($: EngineInterface, style: Style, rows: readonly ItemRo
   const ids = pinIds(rows)
   if (!ids.length) return
   const at = await $.clock.now()
-  for (const pin of (await readPins($)).filter(pin => ids.includes(pin.id))) await appendPin($, pinOff(pin.target, at))
+  for (const pin of (await readPins($)).filter(pin => ids.includes(pin.id))) await appendPin($, pinOffOf(pin, at))
   await notePins($, await readPins($))
   await findOpen($, style)
 }
@@ -1291,7 +1323,7 @@ const bringBackLast = async ($: EngineInterface, style: Style): Promise<void> =>
   await findOpen($, style)
 }
 
-const pinIds = (rows: readonly ItemRow[]): string[] => rows.flatMap(row => (row.noun === 'reply' ? row.ids : []))
+const pinIds = (rows: readonly ItemRow[]): string[] => rows.flatMap(row => (row.pin === undefined ? [] : [row.pin]))
 
 const closeRows = ($: EngineInterface, style: Style, rows: readonly ItemRow[], change: (marks: OpenMarks) => OpenMarks) => {
   changeMarks($, change)
@@ -1300,7 +1332,7 @@ const closeRows = ($: EngineInterface, style: Style, rows: readonly ItemRow[], c
 
 const openActs = ($: EngineInterface, style: Style, fullscreen: boolean | undefined): ItemActs => ({
   jump: row => void jumpTo($, row, fullscreen),
-  dismiss: row => closeRows($, style, [row], marks => (row.noun === 'reply' ? withUnpinned : withDismissed)(marks, row.ids, row.label)),
+  dismiss: row => closeRows($, style, [row], marks => withRowClosed(marks, row.ids, pinIds([row]), row.label)),
   closeAll: rows => closeRows($, style, rows, marks => withClosedAll(marks, rows.flatMap(row => row.ids), pinIds(rows))),
   more: () => changeMarks($, toggledMore),
   bringBack: () => void bringBackLast($, style).catch((err: unknown) => $.ui.toast(`Could not bring back the last removal: ${reasonOf(err)}`)),
@@ -1363,45 +1395,87 @@ const keepReceived = async ($: EngineInterface, questions: readonly string[], at
 
 const withContext = (e: PromptSubmitInput, extra: readonly string[]): PromptSubmitInput => (extra.length ? { ...e, context: [...(e.context ?? []), ...extra] } : e)
 
-const readStamps = async ($: EngineInterface): Promise<Record<string, number>> => {
-  const rows = await $.session.messages({ name: ITEM_AT_ROW })
-  if (!Array.isArray(rows)) throw new Error(`prismantis: the open items' times could not be read from the session: ${rows.deny}`)
-  return stampsFrom(rows)
-}
-
-const readPinRows = async ($: EngineInterface) => {
-  const rows = await $.session.messages({ name: PIN_ROW })
-  if (!Array.isArray(rows)) throw new Error(`prismantis: the pinned replies could not be read from the session: ${rows.deny}`)
+const readRows = async ($: EngineInterface, name: string, what: string) => {
+  const rows = await $.session.messages({ name })
+  if (!Array.isArray(rows)) throw new Error(`prismantis: ${what} could not be read from the session: ${rows.deny}`)
   return rows
 }
+
+const readStamps = async ($: EngineInterface): Promise<Record<string, number>> => stampsFrom(await readRows($, ITEM_AT_ROW, "the open items' times"))
+
+const readPinRows = ($: EngineInterface) => readRows($, PIN_ROW, 'the pins')
 
 const readPins = async ($: EngineInterface) => pinsFrom(await readPinRows($))
 
 const notePins = async ($: EngineInterface, pins: readonly PinItem[]): Promise<void> => {
-  const ids = pinnedReplies(pins)
+  const ids = pinnedSubjects(pins)
   if (JSON.stringify(ids) !== JSON.stringify(await read($, pinnedIds))) await update($, pinnedIds, () => ids)
 }
 
 const appendPin = async ($: EngineInterface, data: PinEvent): Promise<void> => {
   const kept = await $.session.append({ message: { type: 'system', name: 'prismantis.pin' satisfies typeof PIN_ROW, content: [], data } })
-  if (kept.deny !== undefined) throw new Error(`prismantis: the ${data.on ? 'pin' : 'unpin'} of reply ${data.reply} was not kept in the session: ${kept.deny}`)
+  if (kept.deny !== undefined) throw new Error(`prismantis: the ${data.on ? 'pin' : 'unpin'} of ${'reply' in data ? `reply ${data.reply}` : `command ${data.command}`} was not kept in the session: ${kept.deny}`)
+}
+
+const writePin = async ($: EngineInterface, style: Style, data: PinEvent): Promise<void> => {
+  await appendPin($, data)
+  await notePins($, await readPins($))
+  await findOpen($, style)
 }
 
 const pressPin = async ($: EngineInterface, style: Style, reply: string, text: string): Promise<void> => {
   const open = isPinOpen(await readPins($), reply)
   const at = await $.clock.now()
-  await appendPin($, open ? pinOff(reply, at) : pinOf(reply, text, at))
-  await notePins($, await readPins($))
-  await findOpen($, style)
+  await writePin($, style, open ? pinOff(reply, at) : pinOf(reply, text, at))
+}
+
+const pressCommandPin = async ($: EngineInterface, style: Style, item: CommandItem): Promise<void> => {
+  const open = isPinOpen(await readPins($), item.id)
+  const at = await $.clock.now()
+  await writePin($, style, open ? commandPinOff(item.id, at) : commandPinOf(item, at))
+}
+
+const readRuns = async ($: EngineInterface): Promise<Pick<OpenFound, 'ran' | 'failed'>> => {
+  const ran = await readRows($, RAN_ROW, 'the commands run from their card')
+  const failed = await readRows($, FAILED_ROW, 'the failed runs')
+  return { ran: ranFrom(ran), failed: failuresFrom(ran, failed) }
+}
+
+const keepRan = async ($: EngineInterface, mark: string): Promise<void> => {
+  const found = await read($, openFound)
+  const item = ranItem(found.commands, mark)
+  if (item === undefined || (found.ran.includes(item.id) && found.failed[item.id] === undefined)) return
+  const kept = await $.session.append({ message: { ...ranRow(item.id, await $.clock.now()), name: 'prismantis.ran' satisfies typeof RAN_ROW } })
+  if (kept.deny !== undefined) throw new Error(`the run of ${item.command.split('\n')[0]} was not kept in the session, so its band row stays: ${kept.deny}`)
+  await update($, openFound, latest => {
+    const { [item.id]: _cleared, ...failed } = latest.failed
+    return { ...latest, ran: latest.ran.includes(item.id) ? latest.ran : [...latest.ran, item.id], failed }
+  })
+}
+
+const noteRan = ($: EngineInterface, mark: string): Promise<void> => keepRan($, mark).catch((err: unknown) => $.ui.toast(`Could not close the band row of this command: ${reasonOf(err)}`))
+
+const commandPin = async ($: EngineInterface, style: Style, use: WaitingUse): Promise<EntryPin> => {
+  const items = commandItems(use)
+  const pinned = await read($, pinnedIds)
+  const itemAt = (i: number): CommandItem => {
+    const item = items[i]
+    if (item === undefined) throw new Error(`prismantis: hand-off card ${use.id} has no command ${i} to pin`)
+    return item
+  }
+  return {
+    glyph: PIN_GLYPH,
+    ink: pinInk(style),
+    pinned: i => pinned.includes(itemAt(i).id),
+    press: i => void pressCommandPin($, style, itemAt(i)).catch((err: unknown) => $.ui.toast(`Could not pin or unpin this command: ${reasonOf(err)}`)),
+    label: commandPinLabel,
+  }
 }
 
 const readAsks = async ($: EngineInterface, stamps: Readonly<Record<string, number>>): Promise<Asks> => {
-  const rows = await $.session.messages({ name: RECEIVED_ROW })
-  if (!Array.isArray(rows)) throw new Error(`prismantis: the ?? questions sent to this session could not be read from it: ${rows.deny}`)
+  const rows = await readRows($, RECEIVED_ROW, 'the ?? questions sent to this session')
   return { asked: (await read($, openMarks)).asked, received: receivedFrom(rows), stamps }
 }
-
-const doneMarks = async ($: EngineInterface): Promise<Done> => ({ runs: await read($, handoffRuns), shell: await read($, shellRuns) })
 
 const findOpen = async ($: EngineInterface, style: Style): Promise<void> => {
   const messages = await $.session.messages()
@@ -1410,6 +1484,7 @@ const findOpen = async ($: EngineInterface, style: Style): Promise<void> => {
     ...answersFrom(messages, await readAsks($, stamps)),
     tests: style.steps ? openTests(messages, STEPS_TOOL, TRIAL_SPECS.map(t => ({ name: t.name, title: t.title }))) : [],
     commands: style.handoff ? allWaiting(messages, HANDOFF_TOOL).flatMap(commandItems) : [],
+    ...(await readRuns($)),
     pins: await readPins($),
     stamps,
   }
@@ -1425,17 +1500,16 @@ const settleTurn = async ($: EngineInterface, style: Style, markOnly: Map<string
 const questionWaits = async ($: EngineInterface, ignoreCall: string | undefined): Promise<boolean> =>
   answersFrom(await $.session.messages(), await readAsks($, await readStamps($)), ignoreCall).unanswered.length > 0
 
-const openItemsOf = async ($: EngineInterface, found: OpenFound, working: boolean): Promise<OpenItem[]> => {
+const openItemsOf = async ($: EngineInterface, style: Style, found: OpenFound, working: boolean): Promise<OpenItem[]> => {
   const marks = await read($, openMarks)
-  const done = await doneMarks($)
-  return [...found.answers, ...(working ? [] : found.unanswered), ...found.tests, ...found.commands.filter(item => !isHandled(item, marks, done)), ...found.pins]
+  return [...found.answers, ...(working ? [] : found.unanswered), ...found.tests, ...commandsWithPins(found.commands, found.pins, marks, found.ran, style.handoffRun.failed === 'keep' ? found.failed : {})]
 }
 
-const resolveItem = async ($: EngineInterface, input: Record<string, unknown>) => {
+const resolveItem = async ($: EngineInterface, style: Style, input: Record<string, unknown>) => {
   const parsed = toolResolve(input)
   if (!parsed.ok) return { deny: refusal('resolve', parsed.problems) }
   const closed = closedIds(await read($, openMarks))
-  const open = (await openItemsOf($, await read($, openFound), false)).filter((item): item is BandItem => item.kind !== 'pin' && !closed.includes(item.id))
+  const open = (await openItemsOf($, style, await read($, openFound), false)).filter((item): item is BandItem => item.kind !== 'pin' && !closed.includes(item.id))
   const found = matchedItems(open, parsed.resolve.item)
   if (!found.length) return { deny: refusal('resolve', [unknownItem(parsed.resolve.item, open)]) }
   await update($, openMarks, marks => withRetired(marks, found.map(item => item.id), parsed.resolve.item))
@@ -1458,7 +1532,7 @@ const openBand = async ($: EngineInterface, shown: BandShown): Promise<OpenBand>
   const focus = await read($, bandFocus)
   const marks = await read($, openMarks)
   const found = await read($, openFound)
-  const items = await openItemsOf($, found, shown.working)
+  const items = await openItemsOf($, shown.style, found, shown.working)
   const open = { closed: closedIds(marks), undo: marks.undo, more: marks.more }
   const act = openActs($, shown.style, shown.fullscreen)
   return { view: { el: shown.el, style: shown.style, items, times: timesOfItems(items, found.stamps), clock: bandClock(shown.style, now), now, open, formRows, columns: shown.columns, rows: shown.rows, act, focus: focus?.site === 'band' ? focus.key : null }, form }
@@ -1551,7 +1625,7 @@ const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
   const { copy, icon } = buttons
   const drawn = drawDiagrams(el, style, blocks, columns - markerRoom(style))
   if (style.handoff) {
-    const card = handoffCard(buttons, detailsFold($, el, open), notes?.runs ?? {}, `${notes?.id ?? ''}:`, [], replyShell(notes))
+    const card = handoffCard(buttons, detailsFold($, el, open), notes?.runs ?? {}, `${notes?.id ?? ''}:`, [], replyShell(notes), null)
     for (const [i, block] of blocks.entries()) {
       if (block.kind === 'code' && isHandoffLang(block.lang) && !block.isOpen) drawn.set(i, drawnHandoff(el, style, block.lines, card, `b${i}`, columns - markerRoom(style)))
     }
@@ -1791,7 +1865,7 @@ const SAMPLE_FAILED_STEP = 2
 
 const stepsSample = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, cards: CardState, value: string, id: string, columns: number, failed: boolean): RenderElement[] => {
   const drawn: Style = { ...style, copyButtons: true }
-  const card = handoffCard(cardButtons($, el, drawn), detailsFold($, el, cards.open), cards.runs, `setup:${value}:`, [], null)
+  const card = handoffCard(cardButtons($, el, drawn), detailsFold($, el, cards.open), cards.runs, `setup:${value}:`, [], null, null)
   const statuses: Record<string, Verdict> = failed ? { [statusKey(card.scope, id, SAMPLE_FAILED_STEP)]: 'failed' } : {}
   return [stepsBox(el, drawn, STEPS_SAMPLE, { ...card, statuses, status: (_mark, key, face) => <el.Box key={key}>{face}</el.Box>, problem: (key, face) => <el.Box key={key}>{face}</el.Box> }, id, columns)]
 }
@@ -1806,7 +1880,7 @@ const handoffSample = ($: EngineInterface, el: ReturnType<EngineInterface['ui'][
     }
   }
   const drawnStyle: Style = { ...style, copyButtons: true, handoffCard: layout }
-  const card = handoffCard(cardButtons($, el, drawnStyle), detailsFold($, el, cards.open), cards.runs, `setup:${value}:`, [], null)
+  const card = handoffCard(cardButtons($, el, drawnStyle), detailsFold($, el, cards.open), cards.runs, `setup:${value}:`, [], null, null)
   return [<el.Box key={id}>{drawHandoff(el, drawnStyle, HANDOFF_SAMPLE, card, `setup-${value}`, columns)}</el.Box>]
 }
 
@@ -2111,7 +2185,8 @@ export const register: Register = (on, options) => {
       const handoff = toolHandoff(e.props.input, 'drawn')
       if (!handoff.ok) return next(e)
       const el = $.ui.resolve(e)
-      const card = handoffCard(cardButtons($, el, style, key => noteCopied($, key)), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', await read($, placeOrder), await readShell($))
+      const pin = await commandPin($, fit(e.viewport), { id: e.props.tool_use_id, input: e.props.input })
+      const card = handoffCard(cardButtons($, el, style, key => noteCopied($, key)), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', await read($, placeOrder), await readShell($), pin)
       return placedCard(el, fit(e.viewport), handoff, card, `h${e.props.tool_use_id}`, columnsOf(e.viewport))
     })
     hideResult(HANDOFF_TOOL)
@@ -2135,7 +2210,7 @@ export const register: Register = (on, options) => {
       if (!found.ok) return next(e)
       const el = $.ui.resolve(e)
       const drawn = fit(e.viewport)
-      const card = await stepTools($, el, handoffCard(cardButtons($, el, drawn, key => noteCopied($, key)), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', await read($, placeOrder), await readShell($)))
+      const card = await stepTools($, el, handoffCard(cardButtons($, el, drawn, key => noteCopied($, key)), detailsFold($, el, await read($, unfolded)), await read($, handoffRuns), '', await read($, placeOrder), await readShell($), null))
       return stepsBox(el, drawn, found.set, card, `s${e.props.tool_use_id}`, columnsOf(e.viewport))
     })
     hideResult(STEPS_TOOL)
@@ -2170,7 +2245,7 @@ export const register: Register = (on, options) => {
     return <el.Box paddingLeft={CARD_INDENT}><el.Text dimColor wrap="wrap">{`✓ retired from the band: ${parsed.resolve.item} · ${parsed.resolve.reason}`}</el.Text></el.Box>
   })
   hideResult(RESOLVE_TOOL)
-  on('tool.call', { tool: RESOLVE_TOOL }, async ($, e) => resolveItem($, toolArgs(e)))
+  on('tool.call', { tool: RESOLVE_TOOL }, async ($, e) => resolveItem($, style, toolArgs(e)))
   on('tool.call', { tool: ANSWER_TOOL }, async ($, e) => {
     const parsed = toolAnswer(toolArgs(e))
     if (!parsed.ok) return { deny: refusal('answer', parsed.problems) }
@@ -2308,7 +2383,7 @@ export const register: Register = (on, options) => {
     if (style.toolStyle === 'chat') startScan($, talk)
     if (style.handoff) await registerTool($, handoffToolSpec(style), HANDOFF_TOOL, 'cards')
     if (style.steps) await registerTool($, STEPS_TOOL_SPEC, STEPS_TOOL, 'step cards')
-    await settleOrphans($)
+    await settleOrphans($, style)
     await registerTool($, ANSWER_TOOL_SPEC, ANSWER_TOOL, 'answer marks')
     await registerTool($, RESOLVE_TOOL_SPEC, RESOLVE_TOOL, 'retired band items')
     const started = await next(e)

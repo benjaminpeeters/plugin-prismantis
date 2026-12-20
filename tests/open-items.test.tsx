@@ -2,10 +2,9 @@ import type { SessionMessage } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
 import { HANDOFF_TOOL } from '../hooks/handoff'
-import { ANSWER_TOOL, NOTHING_DONE, NO_MARKS, RECEIVED_ROW, allWaiting, answersFrom, receivedFrom, receivedRow, broughtBack, closedIds, isSetDone, matchedItems, openTests, questionNote, questionsIn, setName, toolAnswer, toolResolve, unknownItem, waitingCommands, withAsked, withCopied, withDismissed, withRetired } from '../hooks/open-items'
+import { ANSWER_TOOL, NO_MARKS, RAN_ROW, RECEIVED_ROW, ranFrom, ranItem, ranRow, allWaiting, answersFrom, receivedFrom, receivedRow, broughtBack, closedIds, isSetDone, matchedItems, openTests, questionNote, questionsIn, setName, toolAnswer, toolResolve, unknownItem, waitingCommands, withAsked, withCopied, withRetired, withRowClosed } from '../hooks/open-items'
 import type { Asks } from '../hooks/open-items'
 import { STEPS_TOOL } from '../hooks/steps'
-import type { ShellRun } from '../types'
 
 const prompt = (text: string): SessionMessage => ({ role: 'user', text, toolUses: [] })
 const results = (id: string, isError = false): SessionMessage => ({ role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: id, text: 'ok', isError }] })
@@ -132,33 +131,28 @@ test('each answer call closes the question it names, or the oldest one asked bef
   expect(answersFrom([prompt('no questions here')], asks(asked))).toEqual({ answers: [], unanswered: [] })
 })
 
-test('waiting commands are every hand-off entry of any reply, less refused calls and entries run or copied through their card', () => {
+test('waiting commands are every hand-off entry of any reply, less refused calls and entries run from or copied through their card', () => {
   const messages = [prompt('build it'), call('h0', HANDOFF_TOOL, card('/config', 'claude')), results('h0'), prompt('now the band'), call('h1', HANDOFF_TOOL, card('/reload-plugins', 'claude')), results('h1'), call('h2', HANDOFF_TOOL, card('ls', 'terminal')), results('h2'), call('h3', HANDOFF_TOOL, card('/x', 'claude')), results('h3', true)]
   const groups = allWaiting(messages, HANDOFF_TOOL)
   expect(groups.map(u => u.id)).toEqual(['h0', 'h1', 'h2'])
-  const ids = (marks = NO_MARKS, runs = {}) => waitingCommands(groups, marks, { runs, shell: {} }).map(i => i.id)
+  const ids = (marks = NO_MARKS, ran: readonly string[] = []) => waitingCommands(groups, marks, ran).map(i => i.id)
   expect(ids()).toEqual(['h0.0', 'h1.0', 'h2.0'])
-  expect(ids(NO_MARKS, { 'hh0.run0': 'ran' })).toEqual(['h1.0', 'h2.0'])
-  expect(ids(NO_MARKS, { 'hh0.run0': 'failed' })).toEqual(['h0.0', 'h1.0', 'h2.0'])
+  expect(ids(NO_MARKS, ['h0.0'])).toEqual(['h1.0', 'h2.0'])
+  expect(ids(NO_MARKS, ['h2.0', 'h9.0'])).toEqual(['h0.0', 'h1.0'])
   expect(ids(withCopied(NO_MARKS, 'hh2.copy0'))).toEqual(['h0.0', 'h1.0'])
   expect(ids(withCopied(NO_MARKS, 'hh1.all'))).toEqual(['h0.0', 'h2.0'])
-  expect(withDismissed(NO_MARKS, ['h0.0'], '/config').dismissed).toEqual(['h0.0'])
+  expect(withRowClosed(NO_MARKS, ['h0.0'], [], '/config').dismissed).toEqual(['h0.0'])
 })
 
-const shellRun = (state: 'running' | 'done', code = 0): ShellRun =>
-  state === 'running'
-    ? { id: 'r', command: 'ls', startedAt: 1, runner: 'background', view: 'card', output: [], lineCount: 0, state: 'running' }
-    : { id: 'r', command: 'ls', startedAt: 1, runner: 'background', view: 'card', output: [], lineCount: 0, state: 'done', endedAt: 2, ending: 'exit', code }
+const ranData = (data: unknown): SessionMessage => ({ role: 'user', text: '', toolUses: [], name: RAN_ROW, data })
 
-test('a command run from a pane, tab, window, bg or custom button leaves the band once its latest run ends with exit 0, the rule the card uses for its ✓', () => {
-  const groups = allWaiting([prompt('go'), call('h1', HANDOFF_TOOL, card('ls', 'terminal')), results('h1')], HANDOFF_TOOL)
-  const ids = (runs: readonly ShellRun[]) => waitingCommands(groups, NO_MARKS, { runs: {}, shell: { 'hh1.run0': runs } }).map(i => i.id)
-  expect(ids([])).toEqual(['h1.0'])
-  expect(ids([shellRun('running')])).toEqual(['h1.0'])
-  expect(ids([shellRun('done', 2)])).toEqual(['h1.0'])
-  expect(ids([shellRun('done')])).toEqual([])
-  expect(ids([shellRun('done', 1), shellRun('done')])).toEqual(['h1.0'])
-  expect(ids([{ ...shellRun('done'), runner: 'tab', files: { status: 's', err: 'e', script: 'x' } } as ShellRun])).toEqual([])
+test('a run from a card is kept as a ran row naming its band item, found again by the run mark every run button of the card shares; a malformed row stops the band with its content', () => {
+  const items = waitingCommands(allWaiting([prompt('go'), call('h1', HANDOFF_TOOL, card('ls', 'terminal')), results('h1')], HANDOFF_TOOL), NO_MARKS, [])
+  expect(ranItem(items, 'hh1.run0')?.id).toBe('h1.0')
+  expect(ranItem(items, 'r1:hh1.run0')).toBeUndefined()
+  expect(ranRow('h1.0', 5).data).toEqual({ item: 'h1.0', at: 5 })
+  expect(ranFrom([ranData({ item: 'h1.0', at: 5 }), prompt('x'), ranData({ item: 'h2.0', at: 6 })])).toEqual(['h1.0', 'h2.0'])
+  expect(() => ranFrom([ranData({ item: 'h1.0' })])).toThrow('prismantis: a prismantis.ran row of this session holds {"item":"h1.0"}, not { item, at }')
 })
 
 const set33 = { title: 'Test #33: open-items band', label: '33.', steps: [{ kind: 'claude', text: '/prismantis try answers', where: 'here' }, { kind: 'tell', text: 'Did the jump land?', where: 'here' }] }
@@ -181,7 +175,7 @@ test('an open test set is a band item until a tell answer starts with its step l
 test('a steps call is one band entry, the test set: its Claude Code and terminal steps never become command entries; only hand-off cards do', () => {
   const set = { title: 'Test #34: steps commands', label: '34.', steps: [{ kind: 'claude', text: '/reload-plugins', where: 'here' }, { kind: 'terminal', text: 'ls', where: 'Shell #1', opens: { name: 'Shell #1', is: 'terminal' } }, { kind: 'tell', text: 'Seen it?', where: 'here' }] }
   const messages = [prompt('go'), call('s1', STEPS_TOOL, set), results('s1'), call('h1', HANDOFF_TOOL, card('tsc -p .', 'terminal')), results('h1')]
-  const items = [...openTests(messages, STEPS_TOOL, TRIALS), ...waitingCommands(allWaiting(messages, HANDOFF_TOOL), NO_MARKS, NOTHING_DONE)]
+  const items = [...openTests(messages, STEPS_TOOL, TRIALS), ...waitingCommands(allWaiting(messages, HANDOFF_TOOL), NO_MARKS, []).map(item => ({ ...item, failed: null }))]
   expect(items.map(item => [item.kind, item.id])).toEqual([['test', 's1'], ['command', 'h1.0']])
   expect(allWaiting([call('s1', STEPS_TOOL, set)], HANDOFF_TOOL)).toEqual([])
 })
@@ -193,7 +187,7 @@ test('the resolve tool takes an item and a one-line reason; an item names a test
   const opened = [prompt('go'), call('s32', STEPS_TOOL, set32), results('s32'), call('h1', HANDOFF_TOOL, card('/reload-plugins', 'claude')), results('h1')]
   const items = [
     ...openTests(opened, STEPS_TOOL, TRIALS),
-    ...waitingCommands(allWaiting(opened, HANDOFF_TOOL), NO_MARKS, NOTHING_DONE),
+    ...waitingCommands(allWaiting(opened, HANDOFF_TOOL), NO_MARKS, []).map(item => ({ ...item, failed: null })),
     ...answersFrom([prompt('also: what is accent?'), call('a1', ANSWER_TOOL, answer('what is accent?', 'the orange'))], asks(['also: what is accent?'])).answers,
     { kind: 'unanswered' as const, id: 'q:and why?', question: 'and why?' },
   ]
@@ -208,7 +202,7 @@ test('the resolve tool takes an item and a one-line reason; an item names a test
   expect(ids('and why?')).toEqual(['q:and why?'])
   expect(ids('3')).toEqual([])
   expect(unknownItem('3', items)).toBe('3 names no open item of the band. Open items: test 32.; command /reload-plugins (card h1); answer to what is accent? (a1); question and why?')
-  const retired = withRetired(withDismissed(NO_MARKS, ['h1.0'], '/reload-plugins'), ['s32'], '32.')
+  const retired = withRetired(withRowClosed(NO_MARKS, ['h1.0'], [], '/reload-plugins'), ['s32'], '32.')
   expect(retired.retired).toEqual(['s32'])
   expect(closedIds(retired)).toEqual(['h1.0', 's32'])
   expect(closedIds(broughtBack(retired))).toEqual(['h1.0'])

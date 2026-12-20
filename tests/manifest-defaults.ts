@@ -102,6 +102,7 @@ export const DEFAULTS: PluginOptions = {
   handoffRunMore: "tail",
   handoffRunClick: "all",
   handoffRunPaneClose: "stay",
+  handoffRunFailed: "keep",
   handoffRunCommand: "",
   handoffRunName: "custom",
   drafts: true,

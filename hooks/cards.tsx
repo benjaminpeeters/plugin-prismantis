@@ -30,7 +30,9 @@ export type CardEntry = { kind: CardKind; text: string; where?: string; opens?: 
 
 export type EntryRun = { cell: RenderElement[]; below: RenderElement[] }
 
-export type CardTools = { copy: CopyButton; run: RunButton; ask: AskButton; fill: FillButton; fold: DetailsFold; marks: Readonly<Record<string, RunMark>>; scope: string; places: readonly string[]; shell: ShellTools | null }
+export type EntryPin = { glyph: string; ink: string | undefined; pinned: (i: number) => boolean; press: (i: number) => void; label: (pinned: boolean) => string }
+
+export type CardTools = { copy: CopyButton; run: RunButton; ask: AskButton; fill: FillButton; fold: DetailsFold; marks: Readonly<Record<string, RunMark>>; scope: string; places: readonly string[]; shell: ShellTools | null; pin: EntryPin | null }
 
 export type RunCardTools = CardTools & { entryRun: (e: CardEntry, frame: EntryFrame) => EntryRun }
 
@@ -49,6 +51,11 @@ export const runnable = (e: CardEntry): SlashCommand | undefined => {
 }
 
 export const isCommand = (kind: CardKind): kind is CommandShell => kind === 'claude' || kind === 'terminal'
+
+export const commandLine = (command: string): string => {
+  const rows = command.split('\n')
+  return rows.length > 1 ? `${rows[0]} …` : rows[0]!
+}
 
 const hasText = (kind: CardKind): boolean => isCommand(kind) || kind === 'type'
 
@@ -235,6 +242,21 @@ export const foldedCommand = (command: string, room: number, lines: number | nul
 
 export type EntryFrame = { key: string; i: number; foldId: string; room: number; badgeWidth: number; runs: boolean; paint: Painted; reply: (answer: string) => string }
 
+const pinButton = (el: ElementTable, pin: EntryPin, frame: EntryFrame): RenderElement => {
+  const on = pin.pinned(frame.i)
+  const face = cardGlyph(pin.glyph)
+  return (
+    <el.Button key={`${frame.key}.pin${frame.i}`} plain label={pin.label(on)} onPress={() => pin.press(frame.i)}>
+      {on ? <el.Text bold color={pin.ink}>{face}</el.Text> : <el.Text dimColor>{face}</el.Text>}
+    </el.Button>
+  )
+}
+
+const buttonPin = (el: ElementTable, e: CardEntry, tools: CardTools, frame: EntryFrame): RenderElement | null =>
+  tools.pin !== null && isCommand(e.kind) ? pinButton(el, tools.pin, frame) : null
+
+export const pinWidth = (pin: EntryPin | null, kinds: readonly CardKind[]): number => (pin === null || !kinds.some(isCommand) ? 0 : width(cardGlyph(pin.glyph)))
+
 const drawText = (el: ElementTable, style: Style, e: CardEntry, tools: CardTools, frame: EntryFrame): RenderElement[] => {
   const { Box, Text } = el
   if (!hasText(e.kind)) return [<Box key="text"><Text wrap="wrap">{e.text}</Text></Box>]
@@ -294,6 +316,7 @@ const drawButtons = (el: ElementTable, e: CardEntry, tools: CardTools, frame: En
       {run.cell}
       {isCommand(e.kind) ? tools.ask(e.text, `${frame.key}.ask${frame.i}`) : null}
       {tools.copy(e.text, copyMark(frame.key, frame.i))}
+      {buttonPin(el, e, tools, frame)}
     </Box>
   )
 }

@@ -60,11 +60,21 @@ export type CommandItem = { kind: 'command'; id: string; shell: CommandShell; co
 
 export type TestItem = { kind: 'test'; id: string; name: string; label: string | undefined; title: string | undefined; target: string }
 
-export type PinItem = { kind: 'pin'; id: string; at: number; line: string; target: string }
+export type ReplyPin = { kind: 'pin'; what: 'reply'; id: string; at: number; line: string; subject: string }
 
-export type OpenItem = AnswerItem | UnansweredItem | TestItem | CommandItem | PinItem
+export type CommandPin = { kind: 'pin'; what: 'command'; shell: CommandShell; id: string; at: number; line: string; subject: string; target: string }
 
-export type OpenFound = { answers: AnswerItem[]; unanswered: UnansweredItem[]; tests: TestItem[]; commands: CommandItem[]; pins: PinItem[]; stamps: Record<string, number> }
+export type PinItem = ReplyPin | CommandPin
+
+export type Failing = { failed: number | null }
+
+export type BandCommand = CommandItem & Failing
+
+export type BandCommandPin = CommandPin & Failing
+
+export type OpenItem = AnswerItem | UnansweredItem | TestItem | BandCommand | ReplyPin | BandCommandPin
+
+export type OpenFound = { answers: AnswerItem[]; unanswered: UnansweredItem[]; tests: TestItem[]; commands: CommandItem[]; ran: string[]; failed: Record<string, number>; pins: PinItem[]; stamps: Record<string, number> }
 
 export type ShellRunner = 'pane' | 'tab' | 'window' | 'background' | 'custom'
 

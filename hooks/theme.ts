@@ -93,7 +93,11 @@ export const RUN_PANE_CLOSES = ['stay', 'close'] as const
 
 export type RunPaneClose = (typeof RUN_PANE_CLOSES)[number]
 
-export type HandoffRun = { runners: readonly Runner[]; look: RunLook; frameShape: RunFrameShape; frameColor: RunFrameColor; fill: RunFill; numbers: RunNumbers; status: RunStatus; line: RunLine; placeMark: RunPlaceMark; more: RunMore; moves: RunMoves; glyphs: RunGlyphs; words: RunWords; click: RunClick; paneClose: RunPaneClose }
+export const RUN_FAILEDS = ['keep', 'close'] as const
+
+export type RunFailed = (typeof RUN_FAILEDS)[number]
+
+export type HandoffRun = { runners: readonly Runner[]; look: RunLook; frameShape: RunFrameShape; frameColor: RunFrameColor; fill: RunFill; numbers: RunNumbers; status: RunStatus; line: RunLine; placeMark: RunPlaceMark; more: RunMore; moves: RunMoves; glyphs: RunGlyphs; words: RunWords; click: RunClick; paneClose: RunPaneClose; failed: RunFailed }
 
 export const TOKENS = [
   'accent', 'heading', 'strong', 'emphasis', 'inlineCode', 'codeText', 'codeCommand', 'codeFlag', 'codeString', 'codeComment',
@@ -221,7 +225,7 @@ export const RANDOM_THEMES: readonly string[] = PRESET_NAMES.filter(t => !/latte
 
 export const FORK_OPTIONS = [
   'diffWidth', 'diffFold', 'diffTint', 'diffWordTint', 'proseCap', 'toolWidth', 'diffToggle', 'stepMark', 'editErrors', 'editRow', 'createdStyle',
-  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'handoffRunPane', 'handoffRunTab', 'handoffRunWindow', 'handoffRunBackground', 'handoffRunCommand', 'handoffRunName', 'handoffRunLook', 'handoffRunFrameShape', 'handoffRunFrameColor', 'handoffRunFill', 'handoffRunNumbers', 'handoffRunStatus', 'handoffRunLine', 'handoffRunPlaceMark', 'handoffRunMore', 'handoffRunMoves', 'handoffRunMoveGlyphs', 'handoffRunMoveWords', 'handoffRunClick', 'handoffRunPaneClose', 'steps', 'stepsTitle', 'stepsProblem', 'stepsMarkerWidth', 'openItemsTime', 'placeStyle', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
+  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'handoffRunPane', 'handoffRunTab', 'handoffRunWindow', 'handoffRunBackground', 'handoffRunCommand', 'handoffRunName', 'handoffRunLook', 'handoffRunFrameShape', 'handoffRunFrameColor', 'handoffRunFill', 'handoffRunNumbers', 'handoffRunStatus', 'handoffRunLine', 'handoffRunPlaceMark', 'handoffRunMore', 'handoffRunMoves', 'handoffRunMoveGlyphs', 'handoffRunMoveWords', 'handoffRunClick', 'handoffRunPaneClose', 'handoffRunFailed', 'steps', 'stepsTitle', 'stepsProblem', 'stepsMarkerWidth', 'openItemsTime', 'placeStyle', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
   'releaseNotes', 'notesTerms', 'notesHidden', 'notesPlatforms', 'notesCommandColor', 'notesKind', 'notesTagStyle', 'notesAdded', 'notesSmallTags', 'notesPlatformMark', 'notesWidth', 'notesAsk',
 ] as const
 
@@ -383,6 +387,7 @@ const handoffRun = (options: PluginOptions): HandoffRun => {
     words: choice(options, 'handoffRunMoveWords', RUN_WORDS),
     click: choice(options, 'handoffRunClick', RUN_CLICKS),
     paneClose: choice(options, 'handoffRunPaneClose', RUN_PANE_CLOSES),
+    failed: choice(options, 'handoffRunFailed', RUN_FAILEDS),
   }
   const [program, ...args] = template
   if (program !== undefined && (!customName || /\s/.test(customName))) return fail('handoffRunCommand is set, so handoffRunName must be one word for its button', options.handoffRunName)

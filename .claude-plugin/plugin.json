@@ -797,6 +797,16 @@
         "close"
       ]
     },
+    "handoffRunFailed": {
+      "type": "string",
+      "title": "Hand-off run that fails",
+      "description": "What a terminal command's band row does when its run from the card ends with a non-zero exit code (fork): keep (the row comes back with a failure mark in place of its $, and Claude gets a report with the command, the exit code and the last lines of a bg run's output; a later run that succeeds closes it again), or close (the row closes at the press, however the run ends).",
+      "default": "keep",
+      "options": [
+        "keep",
+        "close"
+      ]
+    },
     "handoffRunCommand": {
       "type": "string",
       "title": "Hand-off custom runner",

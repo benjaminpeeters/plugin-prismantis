@@ -1,8 +1,8 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { ItemKind } from './cards'
-import { PROMPT, kindInk } from './cards'
-import type { AnswerItem, CommandItem, OpenItem, PinItem, Removal, TestItem, UnansweredItem } from '../types'
+import { PROMPT, commandLine, kindInk } from './cards'
+import type { AnswerItem, BandCommand, BandCommandPin, CommandShell, OpenItem, Removal, ReplyPin, TestItem, UnansweredItem } from '../types'
 import { firstSentence, trackedParagraph } from './open-items'
 import { PIN_GLYPH, pinInk } from './pins'
 import { fitText, tap, width } from './render'
@@ -13,11 +13,16 @@ export type OpenView = { closed: readonly string[]; undo: readonly Removal[]; mo
 
 type Segment = { text: string; bold?: boolean; dim?: boolean; color?: string }
 
-type Noun = 'answer' | 'card' | 'question' | 'set' | 'reply'
+type Noun = 'answer' | 'card' | 'question' | 'set' | 'reply' | 'pinned card'
 
 type RowBase = { key: string; label: string; ids: string[]; glyph: string; ink: string | undefined; time: number | undefined; pieces: Segment[] }
 
-export type ItemRow = (RowBase & { noun: 'question'; target: undefined }) | (RowBase & { noun: Exclude<Noun, 'question'>; target: string })
+type PinNoun = 'reply' | 'pinned card'
+
+export type ItemRow =
+  | (RowBase & { noun: 'question'; target: undefined; pin?: undefined })
+  | (RowBase & { noun: Exclude<Noun, 'question' | PinNoun>; target: string; pin?: undefined })
+  | (RowBase & { noun: PinNoun; target: string; pin: string })
 
 export type FoldLine = { noun: 'fold'; key: 'fold'; count: number }
 
@@ -78,26 +83,37 @@ const unansweredRow = (item: UnansweredItem, times: Times, style: Style): ItemRo
 
 const testRow = (item: TestItem, times: Times, style: Style): ItemRow => ({ noun: 'set', key: item.id, label: item.name, ids: [item.id], glyph: '#', ink: kindInk(style, 'test'), time: times[item.id], pieces: [{ text: item.name }], target: item.target })
 
-const firstLine = (command: string): string => {
-  const rows = command.split('\n')
-  return rows.length > 1 ? `${rows[0]} …` : rows[0]!
-}
+const shellKind = (shell: CommandShell): ItemKind => (shell === 'claude' ? 'claude' : 'terminal')
 
-const shellKind = (item: CommandItem): ItemKind => (item.shell === 'claude' ? 'claude' : 'terminal')
+type CommandFace = Pick<RowBase, 'glyph' | 'ink' | 'pieces'>
 
-const commandRow = (item: CommandItem, times: Times, style: Style): ItemRow => ({
-  noun: 'card',
-  key: item.id,
-  label: firstLine(item.command),
-  ids: [item.id],
-  glyph: PROMPT[item.shell],
-  ink: kindInk(style, shellKind(item)),
-  time: times[item.id],
-  pieces: [{ text: firstLine(item.command) }],
-  target: item.target,
+type FaceOf = { style: Style; shell: CommandShell; line: string; failed: number | null; pinned: boolean }
+
+const pinTail = (f: FaceOf): Segment[] => (f.pinned ? [{ text: ' ' }, { text: PIN_GLYPH, bold: true, color: pinInk(f.style) }] : [])
+
+export const FAILED_GLYPH = '✗'
+
+const commandFace = (f: FaceOf): CommandFace => ({
+  glyph: f.failed === null ? PROMPT[f.shell] : FAILED_GLYPH,
+  ink: f.failed === null ? kindInk(f.style, shellKind(f.shell)) : f.style.theme.diffRemoved,
+  pieces: [{ text: f.line }, ...pinTail(f)],
 })
 
-const pinRow = (item: PinItem, times: Times, style: Style): ItemRow => ({ noun: 'reply', key: item.id, label: item.line, ids: [item.id], glyph: PIN_GLYPH, ink: pinInk(style), time: times[item.id], pieces: [{ text: item.line }], target: item.target })
+const commandRow = (item: BandCommand, times: Times, style: Style): ItemRow => ({
+  noun: 'card',
+  key: item.id,
+  label: commandLine(item.command),
+  ids: [item.id],
+  time: times[item.id],
+  target: item.target,
+  ...commandFace({ style, shell: item.shell, line: commandLine(item.command), failed: item.failed, pinned: false }),
+})
+
+const pinRow = (item: ReplyPin | BandCommandPin, times: Times, style: Style): ItemRow => {
+  const base = { key: item.id, label: item.line, pin: item.id, time: times[item.id] }
+  if (item.what === 'command') return { ...base, noun: 'pinned card', target: item.target, ids: [item.id, item.subject], ...commandFace({ style, shell: item.shell, line: item.line, failed: item.failed, pinned: true }) }
+  return { ...base, noun: 'reply', target: item.subject, ids: [item.id], glyph: PIN_GLYPH, ink: pinInk(style), pieces: [{ text: item.line }] }
+}
 
 const rowOf = (v: ItemsView, item: OpenItem): ItemRow => {
   switch (item.kind) {
@@ -116,10 +132,12 @@ const rowOf = (v: ItemsView, item: OpenItem): ItemRow => {
 
 const KIND_ORDER: readonly OpenItem['kind'][] = ['answer', 'unanswered', 'test', 'command', 'pin']
 
+const orderKind = (item: OpenItem): OpenItem['kind'] => (item.kind === 'pin' && item.what === 'command' ? 'command' : item.kind)
+
 const byTime = (a: ItemRow, b: ItemRow): number => (b.time ?? -Infinity) - (a.time ?? -Infinity)
 
 export const rowsOf = (v: ItemsView): ItemRow[] =>
-  KIND_ORDER.flatMap(kind => v.items.filter(item => item.kind === kind && !v.open.closed.includes(item.id)))
+  KIND_ORDER.flatMap(kind => v.items.filter(item => orderKind(item) === kind && !v.open.closed.includes(item.id)))
     .map(item => rowOf(v, item))
     .sort(byTime)
 
@@ -139,12 +157,15 @@ export const foldRows = (rows: readonly ItemRow[], more: boolean, limit = FOLDED
 
 export const foldRow = (hidden: readonly ItemRow[]): FoldLine => ({ noun: 'fold', key: 'fold', count: hidden.length })
 
-const JUMP_TARGET: Record<Exclude<Noun, 'question'>, string> = { answer: 'answer', card: "command's card", set: "test's first card", reply: 'pinned reply' }
+const JUMP_TARGET: Record<Exclude<Noun, 'question'>, string> = { answer: 'answer', card: "command's card", set: "test's first card", reply: 'pinned reply', 'pinned card': "pinned command's card" }
 
 export const UNPIN_ROW_LABEL = 'unpin this reply: remove it from the band'
 
+export const UNPIN_COMMAND_ROW_LABEL = 'unpin this command and remove it from the band'
+
 const dismissLabel = (row: ItemRow): string => {
   if (row.noun === 'reply') return UNPIN_ROW_LABEL
+  if (row.noun === 'pinned card') return UNPIN_COMMAND_ROW_LABEL
   return row.ids.length > 1 ? `remove these ${row.ids.length} items from the band` : 'remove this item from the band'
 }
 

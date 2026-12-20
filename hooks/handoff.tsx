@@ -2,7 +2,7 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { Block } from './markdown'
 import type { CardEntry, CardTools, Line } from './cards'
-import { FRAME, GAPS, SLASH, badgeWidthOf, cardFrame, copyAllMark, drawEntry, drawFramed, entryWidth, paintPlaces, textRoom } from './cards'
+import { FRAME, GAPS, SLASH, badgeWidthOf, cardFrame, copyAllMark, drawEntry, drawFramed, entryWidth, paintPlaces, pinWidth, textRoom } from './cards'
 import type { Opened, Opening, Places, TerminalWhere, Where } from './places'
 import { ANY_TERMINAL, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf } from './places'
 import type { CopyButton, DrawnBlock } from './render'
@@ -255,7 +255,8 @@ export const drawHandoff = (el: ElementTable, style: Style, { entries }: Extract
   const layout = style.handoffCard
   const indent = layout.layout === 'stacked' ? layout.indent : 0
   const badgeWidth = Math.max(...cards.map(e => badgeWidthOf(style, e)))
-  const { runs, buttonWidth: button, tools } = entryRuns(el, style, card, cards)
+  const { runs, buttonWidth, tools } = entryRuns(el, style, card, cards)
+  const button = buttonWidth + pinWidth(card.pin, cards.map(e => e.kind))
   const longest = Math.max(0, ...cards.map(e => entryWidth(style, e)))
   const inner = layout.layout === 'column' ? badgeWidth + GAPS + longest + button : Math.max(longest + button + indent, badgeWidth + GAPS + button)
   const cardWidth = Math.min(columns, card.span ?? FRAME + inner)

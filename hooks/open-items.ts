@@ -1,9 +1,8 @@
 import type { EngineInterface, PromptOrigin, SessionMessage, SessionReceiveInput } from 'claude-code'
 
-import type { AnswerItem, CommandItem, OpenFound, OpenItem, OpenMarks, PinItem, Removal, RunMark, ShellRun, TestItem, UnansweredItem } from '../types'
+import type { AnswerItem, BandCommand, BandCommandPin, CommandItem, CommandPin, OpenFound, OpenItem, OpenMarks, PinItem, Removal, ReplyPin, TestItem, UnansweredItem } from '../types'
 import { copyAllMark, copyMark, isCommand, runMark } from './cards'
 import { cardOf, toolHandoff } from './handoff'
-import { isSuccess, latestRun } from './runs'
 import { SHORT_LINE, isObject, oneLine, trimmed } from './places'
 import type { StepSet } from './steps'
 import { answerText, toolSteps } from './steps'
@@ -184,9 +183,7 @@ const pushed = (marks: OpenMarks, removal: Removal): OpenMarks['undo'] => [...ma
 
 export const withRemoved = (marks: OpenMarks, removal: Removal, dismissed: readonly string[]): OpenMarks => ({ ...marks, dismissed: added(marks.dismissed, dismissed, KEPT), undo: pushed(marks, removal) })
 
-export const withDismissed = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks => withRemoved(marks, { kind: 'one', ids: [...ids], label }, ids)
-
-export const withUnpinned = (marks: OpenMarks, ids: readonly string[], label: string): OpenMarks => withRemoved(marks, { kind: 'one', ids: [...ids], label }, [])
+export const withRowClosed = (marks: OpenMarks, ids: readonly string[], pins: readonly string[], label: string): OpenMarks => withRemoved(marks, { kind: 'one', ids: [...ids], label }, ids.filter(id => !pins.includes(id)))
 
 export const withClosedAll = (marks: OpenMarks, ids: readonly string[], pins: readonly string[]): OpenMarks => withRemoved(marks, { kind: 'all', ids: [...ids] }, ids.filter(id => !pins.includes(id)))
 
@@ -230,23 +227,101 @@ export const commandItems = (use: WaitingUse): CommandItem[] => {
   })
 }
 
-export type Done = { runs: Readonly<Record<string, RunMark>>; shell: Readonly<Record<string, readonly ShellRun[]>> }
+export const RAN_ROW = 'prismantis.ran'
 
-export const NOTHING_DONE: Done = { runs: {}, shell: {} }
+export type Ran = { item: string; at: number }
 
-const shellRan = (item: CommandItem, done: Done): boolean => {
-  const latest = latestRun(done.shell[item.runKey] ?? [])
-  return latest !== undefined && isSuccess(latest)
+const isRan = (data: unknown): data is Ran => isObject(data) && Object.keys(data).length === 2 && typeof data.item === 'string' && data.item !== '' && typeof data.at === 'number' && Number.isFinite(data.at)
+
+const ranEvents = (rows: readonly SessionMessage[]): Ran[] =>
+  rows.filter(row => row.name === RAN_ROW).map(row => {
+    if (!isRan(row.data)) throw new Error(`prismantis: a ${RAN_ROW} row of this session holds ${JSON.stringify(row.data)}, not { item, at }: the band cannot tell which commands were run from their card`)
+    return row.data
+  })
+
+export const ranFrom = (rows: readonly SessionMessage[]): string[] => ranEvents(rows).map(e => e.item)
+
+export const ranRow = (item: string, at: number): AppendedRow => ({ type: 'system', content: [], data: { item, at } satisfies Ran })
+
+export const FAILED_ROW = 'prismantis.failed'
+
+export type Failed = { item: string; at: number; code: number }
+
+const isFailed = (data: unknown): data is Failed =>
+  isObject(data) && Object.keys(data).length === 3 && typeof data.item === 'string' && data.item !== '' && typeof data.at === 'number' && Number.isFinite(data.at) && Number.isInteger(data.code) && data.code !== 0
+
+const failedEvents = (rows: readonly SessionMessage[]): Failed[] =>
+  rows
+    .filter(row => row.name === FAILED_ROW)
+    .map(row => {
+      if (!isFailed(row.data)) throw new Error(`prismantis: a ${FAILED_ROW} row of this session holds ${JSON.stringify(row.data)}, not { item, at, code } with a non-zero code: the band cannot tell which runs failed`)
+      return row.data
+    })
+
+export const failedRow = (item: string, at: number, code: number): AppendedRow => {
+  if (!Number.isInteger(code) || code === 0) throw new Error(`prismantis: a failed run needs a non-zero integer exit code, not ${code}`)
+  return { type: 'system', content: [], data: { item, at, code } satisfies Failed }
 }
 
-export const isHandled = (item: CommandItem, marks: OpenMarks, done: Done): boolean =>
-  done.runs[item.runKey] === 'ran' ||
-  shellRan(item, done) ||
-  marks.copied.includes(item.copyKey) ||
-  (item.allKey !== undefined && marks.copied.includes(item.allKey))
+export const failuresFrom = (ran: readonly SessionMessage[], failed: readonly SessionMessage[]): Record<string, number> => {
+  const events = [...ranEvents(ran).map(e => ({ ...e, code: null })), ...failedEvents(failed)].sort((a, b) => a.at - b.at)
+  const failing: Record<string, number> = {}
+  for (const e of events) {
+    if (e.code === null) delete failing[e.item]
+    else failing[e.item] = e.code
+  }
+  return failing
+}
 
-export const waitingCommands = (uses: readonly WaitingUse[], marks: OpenMarks, done: Done): CommandItem[] =>
-  uses.flatMap(commandItems).filter(item => !isHandled(item, marks, done))
+const fenceFor = (text: string): string => '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(m => m[0].length + 1)))
+
+const fenced = (text: string): string => {
+  const fence = fenceFor(text)
+  return `${fence}\n${text}\n${fence}`
+}
+
+export const FAILURE_LINES = 20
+
+export type RunOutput = { lines: readonly string[]; total: number }
+
+export type FailureReport = { command: string; code: number; place: string; output: RunOutput | null }
+
+const outputPart = (output: RunOutput | null): string => {
+  if (output === null) return 'Its output went to the terminal it ran in, which prismantis does not capture: ask the user for it if you need it.'
+  if (output.total === 0) return 'It printed nothing.'
+  const last = output.lines.slice(-FAILURE_LINES)
+  return `${last.length < output.total ? `The last ${last.length} of its ${output.total} output lines` : 'Its output'}:\n\n${fenced(last.join('\n'))}`
+}
+
+export const failureReport = (r: FailureReport): string =>
+  [
+    `prismantis: the user ran this hand-off command from its card (${r.place}) and it ended with exit code ${r.code}:`,
+    fenced(r.command),
+    outputPart(r.output),
+    'Its row stays in the band above the prompt with a failure mark until a run of it succeeds.',
+  ].join('\n\n')
+
+export const ranItem = (commands: readonly CommandItem[], mark: string): CommandItem | undefined => commands.find(item => item.runKey === mark)
+
+const isHandled = (item: CommandItem, marks: OpenMarks, ran: readonly string[]): boolean =>
+  ran.includes(item.id) || marks.copied.includes(item.copyKey) || (item.allKey !== undefined && marks.copied.includes(item.allKey))
+
+export const waitingCommands = (uses: readonly WaitingUse[], marks: OpenMarks, ran: readonly string[]): CommandItem[] =>
+  uses.flatMap(commandItems).filter(item => !isHandled(item, marks, ran))
+
+const isCommandPin = (pin: PinItem): pin is CommandPin => pin.what === 'command'
+
+export const commandsWithPins = (commands: readonly CommandItem[], pins: readonly PinItem[], marks: OpenMarks, ran: readonly string[], failing: Readonly<Record<string, number>>): (BandCommand | ReplyPin | BandCommandPin)[] => {
+  const bySubject = new Map(pins.filter(isCommandPin).map(pin => [pin.subject, pin]))
+  const placed = commands.flatMap((item): (BandCommand | BandCommandPin)[] => {
+    const failed = failing[item.id] ?? null
+    const pin = bySubject.get(item.id)
+    if (pin !== undefined) return [{ ...pin, failed }]
+    return failed === null && isHandled(item, marks, ran) ? [] : [{ ...item, failed }]
+  })
+  const rest = pins.filter(pin => !placed.some(p => p.id === pin.id)).map((pin): ReplyPin | BandCommandPin => (pin.what === 'command' ? { ...pin, failed: failing[pin.subject] ?? null } : pin))
+  return [...placed, ...rest]
+}
 
 const askedInMessage = (m: SessionMessage, keys: readonly string[]): string[] => (m.role === 'user' && m.text.trim() ? questionsIn(m.text).filter(question => keys.includes(question)) : [])
 
@@ -376,7 +451,7 @@ const bareLabel = (label: string): string => label.replace(/\.$/, '')
 const namesTest = (item: TestItem, name: string): boolean =>
   (item.label !== undefined && bareLabel(item.label) === bareLabel(name.trim())) || (item.title !== undefined && (same(item.title, name) || collapse(item.title).toLowerCase().startsWith(`${collapse(name).toLowerCase()}:`)))
 
-export type BandItem = Exclude<OpenItem, PinItem>
+export type BandItem = Exclude<OpenItem, { kind: 'pin' }>
 
 const names = (item: BandItem, name: string): boolean => {
   if (item.id === name.trim()) return true
@@ -413,9 +488,9 @@ export const RESOLVE_RESULT = 'Retired from the band above the prompt; the user 
 
 export const ITEM_AT_ROW = 'prismantis.itemat'
 
-export const NOTHING_FOUND: OpenFound = { answers: [], unanswered: [], tests: [], commands: [], pins: [], stamps: {} }
+export const NOTHING_FOUND: OpenFound = { answers: [], unanswered: [], tests: [], commands: [], ran: [], failed: {}, pins: [], stamps: {} }
 
-export const FOUND_SHAPE = 'openFound-2'
+export const FOUND_SHAPE = 'openFound-4'
 
 export type ItemStamp = { key: string; at: number }
 
@@ -432,11 +507,12 @@ export const stampsFrom = (rows: readonly SessionMessage[]): Record<string, numb
   return times
 }
 
-export const stampKey = (item: Exclude<OpenItem, PinItem>): string => (item.kind === 'unanswered' ? item.id : item.target)
+export const stampKey = (item: BandItem): string => (item.kind === 'unanswered' ? item.id : item.target)
 
 const timeOfItem = (item: OpenItem, stamps: Readonly<Record<string, number>>): [string, number][] => {
-  if (item.kind === 'pin') return [[item.id, item.at]]
-  return stampKey(item) in stamps ? [[item.id, stamps[stampKey(item)]!]] : []
+  if (item.kind === 'pin' && item.what === 'reply') return [[item.id, item.at]]
+  const key = item.kind === 'pin' ? item.target : stampKey(item)
+  return key in stamps ? [[item.id, stamps[key]!]] : []
 }
 
 export const timesOfItems = (items: readonly OpenItem[], stamps: Readonly<Record<string, number>>): Record<string, number> =>

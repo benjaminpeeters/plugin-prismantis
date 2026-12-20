@@ -7,7 +7,7 @@ import type { ItemsView } from '../hooks/open-band'
 import { CLOSE_ALL_TEXT, DISMISS_CELLS, HEAD_ONLY_ROWS, ROW_INDENT, closeAllTitle, backLabel, bandLines, drawOpenBand, elapsedText, foldLimit, foldRow, foldRows, foldSegments, leadSegments, REMIND_LABEL, reminderPrompt, rowFace, rowsOf, withoutLead, timeLabel } from '../hooks/open-band'
 import { ITEM_KINDS, kindInk, kindInks } from '../hooks/cards'
 import { BAND_RUN_ROWS, liveChrome, liveRunLines } from '../hooks/runs'
-import { ANSWER_TOOL, ITEM_AT_ROW, NOTHING_DONE, RECEIVED_ROW, NO_MARKS, NO_QUESTION_WAITING, RESOLVE_TOOL, readOrigin, questionNote, undeclaredOriginNotice, questionsIn, stampsFrom, timesOfItems, waitingCommands } from '../hooks/open-items'
+import { ANSWER_TOOL, ITEM_AT_ROW, RECEIVED_ROW, NO_MARKS, NO_QUESTION_WAITING, RESOLVE_TOOL, readOrigin, questionNote, undeclaredOriginNotice, questionsIn, stampsFrom, timesOfItems, waitingCommands } from '../hooks/open-items'
 import { STEPS_TOOL } from '../hooks/steps'
 import { headingColor, tap, width } from '../hooks/render'
 import type { OpenItem } from '../types'
@@ -81,7 +81,7 @@ const items = (): OpenItem[] => [
   { kind: 'answer', id: 'output', question: 'what are the "Ten seconds" lines?', summary: "the sample commands' purpose lines", target: 'r1' },
   { kind: 'unanswered', id: 'q:why?', question: 'why?' },
   ...TESTS.map(([id, name]): OpenItem => ({ kind: 'test', id, name, label: undefined, title: undefined, target: 's1' })),
-  ...waitingCommands([WAITING], NO_MARKS, NOTHING_DONE),
+  ...waitingCommands([WAITING], NO_MARKS, []).map(item => ({ ...item, failed: null })),
 ]
 
 const times = (): Record<string, number> => ({
