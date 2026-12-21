@@ -7,6 +7,10 @@ export const NOTES_SHOWN = 'changelog'
 
 export const NOTES_RUN_ID = 'release-notes'
 
+const COMMAND_ALIASES: readonly (readonly string[])[] = [[NOTES_RUN_ID, NOTES_SHOWN]]
+
+export const runName = (name: string): string => COMMAND_ALIASES.find(group => group.includes(name))?.[0] ?? name
+
 export const NOTES_COMMAND_COLORS = ['link', 'codeString', 'emphasis', 'codeFlag', 'inlineCode'] as const
 
 export type NotesCommandColor = (typeof NOTES_COMMAND_COLORS)[number]

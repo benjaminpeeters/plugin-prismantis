@@ -10,7 +10,7 @@ import { PIN_GLYPH, PIN_ROW, commandPinOf, pinInk, pinsFrom } from '../hooks/pin
 import { resolveStyle } from '../hooks/theme'
 import { DECIDED, checkedSpec } from '../hooks/trials'
 import type { OpenItem } from '../types'
-import { recordToasts, runResult } from './clipboard-env'
+import { keepRows, recordToasts, runResult, startSession } from './clipboard-env'
 import { DEFAULTS } from './manifest-defaults'
 
 const row = (name: string, data: unknown): SessionMessage => ({ role: 'user', text: '', toolUses: [], name, data })
@@ -74,24 +74,16 @@ test('a failed row reads a ✗ in the removed red in place of its $; a pinned fa
 })
 
 const start = async ($: Engine, on: On, kept: SessionMessage[] = []) => {
-  const rows = [...kept]
-  const clock = mock.clock(on, { now: AT })
-  on('session.messages', (_, e) => ({ value: (e as { name?: string }).name === undefined ? handed : rows.filter(r => r.name === (e as { name?: string }).name) }))
-  on('session.append', (_, e, next) => {
-    rows.push({ role: 'user', text: '', toolUses: [], name: e.message.name, data: e.message.data })
-    return next(e)
-  })
-  on('tool.register', (_, e) => ({ value: { tool: `mcp__prismantis__${e.name}` } }))
+  const { rows, clock } = keepRows(on, handed, kept, AT)
   mock.env(on, { SHELL: '/usr/bin/zsh', TMPDIR: '/tmp/t/', PATH: '/t/bin', WEZTERM_PANE: '5' })
   on('session.id', () => ({ value: 'sess-1' }))
   on('session.cwd', () => ({ value: '/work' }))
-  on('session.start', () => ({ cwd: '/tmp' }))
   const sent: string[] = []
   on('prompt.submit', (_, e) => {
     sent.push(e.text)
     return { text: e.text }
   })
-  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  await startSession($, on)
   return { rows, sent, clock }
 }
 

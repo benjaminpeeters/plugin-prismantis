@@ -17,7 +17,7 @@ import type { TrialSpec } from '../hooks/trials'
 import { DECIDED, TRIAL_STATE, bandRun, checkSummary, checkedSpec, noteInRun, startRun } from '../hooks/trials'
 import { DEFAULTS } from './manifest-defaults'
 import { labelled } from './buttons'
-import { recordCopies, recordToasts } from './clipboard-env'
+import { keepRows, recordCopies, recordToasts, startSession } from './clipboard-env'
 
 const card = (command: string, kind: 'claude' | 'terminal') => ({ entries: [{ kind, where: kind === 'claude' ? 'here' : 'any terminal', command, purpose: 'A step of the work' }] })
 const prompt = (text: string): SessionMessage => ({ role: 'user', text, toolUses: [] })
@@ -203,22 +203,14 @@ const band = (fullscreen = true, working = false) => ({
 const stampRow = (key: string, at: number): SessionMessage => ({ role: 'user', text: '', toolUses: [], name: ITEM_AT_ROW, data: { key, at } })
 
 const start = async ($: Engine, on: On, messages: SessionMessage[], kept: SessionMessage[] = []) => {
-  const rows = [...kept]
-  mock.clock(on, { now: new Date(2026, 11, 4, 16, 40).getTime() })
-  on('session.messages', (_, e) => ({ value: (e as { name?: string }).name === undefined ? messages : rows.filter(row => row.name === (e as { name?: string }).name) }))
-  on('session.append', (_, e, next) => {
-    rows.push({ role: 'user', text: '', toolUses: [], name: e.message.name, data: e.message.data })
-    return next(e)
-  })
-  on('tool.register', (_, e) => ({ value: { tool: `mcp__prismantis__${e.name}` } }))
+  const { rows } = keepRows(on, messages, kept, new Date(2026, 11, 4, 16, 40).getTime())
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.step', async function* (_, e) {
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: null }
   })
   on('turn.complete', async (_, e) => ({ text: e.answer }))
   mock.env(on, {})
-  on('session.start', () => ({ cwd: '/tmp' }))
-  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  await startSession($, on)
   return rows
 }
 

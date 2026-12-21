@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { CommandRunResult, EngineInterface, PluginOptions, PromptOrigin, PromptSubmitInput, Register, RenderElement, RenderSurface, SessionMessage, TurnCompleteInput, TurnStepToolUse } from 'claude-code'
+import type { CommandRunInput, CommandRunResult, EngineInterface, PluginOptions, PromptFillArgs, PromptOrigin, PromptSubmitInput, Register, RenderElement, RenderSurface, SessionMessage, TurnCompleteInput, TurnStepToolUse } from 'claude-code'
 
 import { clockText, endedAt, promptKey, sentAt, turnOf, withRecord, withReply } from './clock'
 import type { Formula } from './latex'
@@ -15,6 +15,8 @@ import { COMPACT_STEPS, NOTHING_TO_COMPACT, RESUME_PROMPT, keptLine, keptMessage
 import { drawDraft, isDraftLang } from './draft'
 import type { AskButton, DetailsFold, EntryPin, FillButton, RunButton, RunTarget, SlashCommand } from './cards'
 import { RUN_PURPLE, accentOf, cardGlyph } from './cards'
+import type { OwnCommand } from './own-run'
+import { DRAFT_IN_BOX, FILLS_KEPT, filledMark, isOwnCommand, ownCommands, pendingFill } from './own-run'
 import type { Handoff, HandoffCard } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
 import type { HandedOver } from './handoff-check'
@@ -25,7 +27,7 @@ import type { Afterwards, Launcher, PanePlan, TerminalRunner } from './shell'
 import { DETACHERS, LAUNCHER_NAMES, NO_DETACHER, NO_PARTIAL, LIST_ARGV, MACOS_LAUNCHER, backgroundArgv, customArgv, gotoArgv, isIdleShell, paneArgv, paneIdOf, panePlan, pathDirs, psArgv, reuseLine, posixShell, runFiles, runScript, runsDir, sendTextArgv, statusEnds, tabArgv, terminalArgv, windowArgv, withPiece, withRest, runnerWord } from './shell'
 import type { Opening, PlaceKind, Places } from './places'
 import { without } from './places'
-import type { BandSite, BackgroundEnding, ContinuingStep, FoldState, LostEnding, OpenFound, OpenItem, OpenMarks, RunFiles, RunMark, RunView, RunningRun, ShellRun, TerminalEnding, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
+import type { CanonicalFill, BandSite, BackgroundEnding, ContinuingStep, FoldState, LostEnding, OpenFound, OpenItem, OpenMarks, RunFiles, RunMark, RunView, RunningRun, ShellRun, TerminalEnding, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
 import type { StepProblem, StepSet, StepTools } from './steps'
 import { STEPS_SAMPLE, STEPS_TOOL, STEPS_TOOL_SPEC, cycled, drawSteps, statusKey, stepsOpenings, stepsResult, toolSteps } from './steps'
 import type { TrialFeature, TrialShown, TrialSpec, TrialView } from './trials'
@@ -102,6 +104,7 @@ const agentCalls = atom({ plugin: 'prismantis', key: 'agentCalls' } as const, {}
 const notesPicked = atom({ plugin: 'prismantis', key: 'notesPicked' } as const, {} as Record<string, string>)
 const notesFolds = atom({ plugin: 'prismantis', key: 'notesFolds' } as const, {} as Record<string, FoldState>)
 const handoffRuns = atom({ plugin: 'prismantis', key: 'handoffRuns' } as const, {} as Record<string, RunMark>)
+const pendingFills = atom({ plugin: 'prismantis', key: 'pendingFills' } as const, {} as Record<string, CanonicalFill>)
 const bandFocus = atom({ plugin: 'prismantis', key: 'bandFocus' } as const, null as TrialFocus)
 
 type RunPicks = Record<string, Record<string, number>>
@@ -223,14 +226,31 @@ const keepLast = <T,>(record: Readonly<Record<string, T>>, key: string, value: T
 const markRun = ($: EngineInterface, mark: string, result: RunMark) =>
   update($, handoffRuns, runs => keepLast(runs, mark, result, RUNS_KEPT))
 
-const runButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, glyph: string, slash: SlashCommand, { line, key, mark }: RunTarget): RenderElement => {
-  const press = async () => {
-    await noteRan($, mark)
-    const failure = await $.command.run(slash).then(() => null, reasonOf)
-    await markRun($, mark, failure === null ? 'ran' : 'failed')
-    if (failure !== null) $.ui.toast(`Could not run ${line}: ${failure}`)
+const hostRun = async ($: EngineInterface, slash: SlashCommand, { line, mark }: RunTarget): Promise<void> => {
+  await noteRan($, mark)
+  const failure = await $.command.run(slash).then(() => null, reasonOf)
+  await markRun($, mark, failure === null ? 'ran' : 'failed')
+  if (failure !== null) $.ui.toast(`Could not run ${line}: ${failure}`)
+}
+
+const fillRun = async ($: EngineInterface, slash: SlashCommand, { line, mark }: RunTarget): Promise<void> => {
+  const draft = await readDraft($, line)
+  if (draft === undefined) return
+  if (draft.trim()) {
+    $.ui.toast(DRAFT_IN_BOX)
+    return
   }
-  return glyphButton(el, cardGlyph(glyph), <el.Button key={key} variant="primary" label={`run ${line}`} onPress={press} />, key)
+  const filled = await putInPrompt($, { text: line })
+  if (!filled.isFilled) {
+    notPut($, line, filled)
+    return
+  }
+  await update($, pendingFills, fills => keepLast(fills, mark, pendingFill(slash), FILLS_KEPT))
+}
+
+const runButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, glyph: string, releaseNotes: boolean, slash: SlashCommand, target: RunTarget): RenderElement => {
+  const press = () => (isOwnCommand(slash.command, releaseNotes) ? fillRun($, slash, target) : hostRun($, slash, target))
+  return glyphButton(el, cardGlyph(glyph), <el.Button key={target.key} variant="primary" label={`run ${target.line}`} onPress={press} />, target.key)
 }
 
 const askButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, glyph: string, command: string, key: string): RenderElement => {
@@ -1023,7 +1043,7 @@ const cardButtons = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['r
     const button = copy(text, key, label)
     return button ? glyphButton(el, cardGlyph(style.copyIcon), button, key) : null
   }
-  const run: RunButton = (slash, target) => runButton($, el, style.runIcon, slash, target)
+  const run: RunButton = (slash, target) => runButton($, el, style.runIcon, style.releaseNotes, slash, target)
   const ask: AskButton = (command, key) => askButton($, el, style.explainIcon, command, key)
   const fill: FillButton = (text, label, key) => fillButton($, el, text, label, key)
   const shell: ShellButton = (action, glyph, label, key) => {
@@ -1071,12 +1091,23 @@ const readDraft = ($: EngineInterface, what: string): Promise<string | undefined
     },
   )
 
+type Filled = { isFilled: true } | { isFilled: false; refusal: string | undefined }
+
+const putInPrompt = ($: EngineInterface, fill: PromptFillArgs): Promise<Filled> =>
+  $.prompt.fill(fill).then(
+    filled => (filled.isFilled ? { isFilled: true as const } : { isFilled: false as const, refusal: filled.refusal }),
+    (err: unknown) => ({ isFilled: false as const, refusal: reasonOf(err) }),
+  )
+
+const notPut = ($: EngineInterface, what: string, filled: Filled): void => {
+  if (!filled.isFilled) $.ui.toast(`Could not put ${what} in the prompt${refusalText(filled)}`)
+}
+
 const fillPrompt = async ($: EngineInterface, text: string) => {
   const what = text.split('\n')[0] ?? ''
   const draft = await readDraft($, what)
   if (draft === undefined) return
-  const filled = await $.prompt.fill(draft.trim() ? { text: `\n${text}`, mode: 'append' } : { text }).catch((err: unknown) => ({ isFilled: false, refusal: reasonOf(err) }))
-  if (!filled.isFilled) $.ui.toast(`Could not put ${what} in the prompt${filled.refusal ? `: ${filled.refusal}` : ''}`)
+  notPut($, what, await putInPrompt($, draft.trim() ? { text: `\n${text}`, mode: 'append' } : { text }))
 }
 
 const refusal = (name: string, problems: readonly string[]): string =>
@@ -1230,15 +1261,10 @@ const closeTrial = async ($: EngineInterface): Promise<string> => {
   return closedNote(run.run)
 }
 
-type Replaced = { isFilled: true } | { isFilled: false; refusal: string | undefined }
+const replacePrompt = ($: EngineInterface, text: string, bold: number): Promise<Filled> =>
+  putInPrompt($, { text, mode: 'replace', decorations: bold ? [{ start: 0, end: bold, bold: true }] : [] })
 
-const replacePrompt = ($: EngineInterface, text: string, bold: number): Promise<Replaced> =>
-  $.prompt.fill({ text, mode: 'replace', decorations: bold ? [{ start: 0, end: bold, bold: true }] : [] }).then(
-    filled => (filled.isFilled ? { isFilled: true as const } : { isFilled: false as const, refusal: filled.refusal }),
-    (err: unknown) => ({ isFilled: false as const, refusal: reasonOf(err) }),
-  )
-
-const refusalText = (replaced: Replaced): string => (replaced.isFilled || replaced.refusal === undefined ? '' : `: ${replaced.refusal}`)
+const refusalText = (filled: Filled): string => (filled.isFilled || filled.refusal === undefined ? '' : `: ${filled.refusal}`)
 
 const leadPrompt = async ($: EngineInterface, lead: string) => {
   const draft = await readDraft($, lead.trim())
@@ -1795,8 +1821,8 @@ const landSetupFocus = ($: EngineInterface, key: string): void => {
   })
 }
 
-const setup = async ($: EngineInterface, picked: Picked, origin: PromptOrigin, stepName?: string, pick?: string): Promise<string> => {
-  const inTerminal = !stepName && origin.kind === 'composer' && (await $.session.surfaces()).includes('terminal')
+const setup = async ($: EngineInterface, picked: Picked, byPerson: boolean, stepName?: string, pick?: string): Promise<string> => {
+  const inTerminal = !stepName && byPerson && (await $.session.surfaces()).includes('terminal')
   const opened = inTerminal ? await openSetupPane($) : undefined
   if (opened) return opened
   const steps = setupSteps(PRESET_NAMES)
@@ -1810,6 +1836,77 @@ const setup = async ($: EngineInterface, picked: Picked, origin: PromptOrigin, s
   const saved = await saveSetupPick($, picked, step, value)
   if (saved.startsWith('Could not')) return saved
   return `${saved}\n\n${at + 1 < steps.length ? setupText(setupParts(PRESET_NAMES, at + 1)) : SETUP_DONE}`
+}
+
+type OwnContext = { style: Style; picked: Picked; probes: Probes; parse: (text: string) => Block[]; setTerminal: (found: Terminal | null) => void }
+
+const copyText = async ($: EngineInterface, context: OwnContext, what: string | undefined): Promise<string> => {
+  const reply = (await $.session.messages()).findLast(m => m.role === 'assistant' && m.text.trim())
+  if (!reply) return 'Nothing to copy yet.'
+  const code = what === 'code' ? nestedBlocks(context.parse(reply.text)).findLast(b => b.kind === 'code') : undefined
+  if (what === 'code' && code?.kind !== 'code') return 'The last reply has no code block.'
+  const result = await $.ui.copy({ text: code?.kind === 'code' ? code.lines.join('\n') : reply.text })
+  return result.isCopied ? `Copied the last ${code ? 'code block' : 'reply'}.` : `Copy failed: ${result.reason}`
+}
+
+const themeText = async ($: EngineInterface, picked: Picked, name: string | undefined): Promise<string> => {
+  if (!name) return picked.options.theme === 'random' ? `current: ${picked.theme} (random)\nkeep it: /prismantis theme ${picked.theme}` : `current: ${picked.theme}`
+  if (!THEME_ARGS.includes(name)) return `Unknown theme "${name}". Themes: ${PRESET_NAMES.join(', ')}, random`
+  return setTheme($, picked, name)
+}
+
+const prismantisText = async ($: EngineInterface, context: OwnContext, [first, second, third]: readonly (string | undefined)[], byPerson: boolean): Promise<string> => {
+  const [sub, name] = THEME_ARGS.includes(first ?? '') ? ['theme', first] : [first, second]
+  if (sub === 'demo') return showcaseText(PRESET_NAMES) + languageShowcase(await localeOf($, name))
+  if (sub === 'diffs') return DIFFS_TEXT
+  if (sub === 'setup') return setup($, context.picked, byPerson, name, third)
+  if (sub === 'copy') return copyText($, context, name)
+  if (sub === 'demo-rtl') {
+    context.setTerminal(await probe($, context.style, context.probes))
+    return rtlShowcaseText()
+  }
+  if (sub !== 'theme') return helpText(PRESET_NAMES)
+  return themeText($, context.picked, name)
+}
+
+const tryText = async ($: EngineInterface, what: string | undefined, words: string[]): Promise<string> => {
+  const trials = trialsOf($)
+  if (what === LAST) return reopenTrial($, trials)
+  if (what === CLOSE) return closeTrial($)
+  const feature = trials.find(f => f.name === what)
+  return feature ? runTrial($, feature, words) : noTrial(trials, lastRun(await read($, trialState)))
+}
+
+const answerPrismantis = async ($: EngineInterface, context: OwnContext, args: string, byPerson: boolean): Promise<CommandRunResult> => {
+  const words = args.trim().split(/\s+/)
+  const [sub, what, ...rest] = words
+  if (sub === NOTE_WORD) return trialNote($, args.trim())
+  if (sub === 'try') return { text: await tryText($, what, rest) }
+  return { text: await prismantisText($, context, words, byPerson) }
+}
+
+const typedByPerson = (e: CommandRunInput): boolean => e.origin.kind === 'composer'
+
+const answerOwn = ($: EngineInterface, context: OwnContext, command: OwnCommand, e: CommandRunInput): Promise<CommandRunResult> => {
+  switch (command) {
+    case 'prismantis':
+      return answerPrismantis($, context, e.args, typedByPerson(e))
+    case NOTES_RUN_ID:
+      return releaseNotes($, e.args)
+  }
+}
+
+const answerTyped = async ($: EngineInterface, e: CommandRunInput, answer: () => Promise<CommandRunResult>): Promise<CommandRunResult> => {
+  const mark = typedByPerson(e) ? filledMark(await read($, pendingFills), e.command, e.args) : undefined
+  if (mark === undefined) return answer()
+  await update($, pendingFills, ({ [mark]: _ran, ...rest }) => rest)
+  await noteRan($, mark)
+  const done = await answer().catch(async (err: unknown) => {
+    await markRun($, mark, 'failed')
+    throw err
+  })
+  await markRun($, mark, 'ran')
+  return done
 }
 
 const SETUP_GIT_STATUS = [
@@ -2214,6 +2311,7 @@ export const register: Register = (on, options) => {
   const latex: LatexSession = { style, color: ratexColor(style.theme.diagramText ?? style.theme.codeText ?? '#808080'), pending: new Set(), wanted: new Set(), batch: [], queue: Promise.resolve() }
   const picked: Picked = { theme: firstTheme, options, latex }
   const probes: Probes = {}
+  const context: OwnContext = { style, picked, probes, parse: text => parseCached(text), setTerminal: found => { terminal = found } }
   const pathChecks: PathChecks = { asked: new Set(), batch: [], found: new Set() }
   const forSurface = (base: Style, surface: RenderSurface, links: LinkReach): Style => {
     const drawn = surface === 'terminal' ? (links.http || links.editor ? { ...base, httpLinks: links.http, editorLinks: links.editor, fileLinks: links.files, pathLinks: links.paths } : base) : { ...base, htmlCopy: null, nativeCode: true, gridFace: surface === 'desktop' }
@@ -2457,16 +2555,7 @@ export const register: Register = (on, options) => {
     return started
   })
 
-  on('command.run', { command: 'prismantis' }, async ($, e, next) => {
-    const [sub, what, ...words] = e.args.trim().split(/\s+/)
-    if (sub === NOTE_WORD) return trialNote($, e.args.trim())
-    if (sub !== 'try') return next(e)
-    const trials = trialsOf($)
-    if (what === LAST) return { text: await reopenTrial($, trials) }
-    if (what === CLOSE) return { text: await closeTrial($) }
-    const feature = trials.find(f => f.name === what)
-    return { text: feature ? await runTrial($, feature, words) : noTrial(trials, lastRun(await read($, trialState))) }
-  })
+  for (const command of ownCommands(style.releaseNotes)) on('command.run', { command }, async ($, e) => answerTyped($, e, () => answerOwn($, context, command, e)))
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.plugin !== 'prismantis' || e.props.hasSurvey) return next(e)
@@ -2521,32 +2610,6 @@ export const register: Register = (on, options) => {
     if (!shown) return next(e)
     return drawTrial($, $.ui.resolve(e), forSurface(fit(e.viewport), e.surface, await linkReach($, probes, style)), shown, columnsOf(e.viewport))
   })
-
-  on('command.run', { command: 'prismantis' }, async ($, e) => {
-    const [first, second, third] = e.args.trim().split(/\s+/)
-    const [sub, name] = THEME_ARGS.includes(first ?? '') ? ['theme', first] : [first, second]
-    if (sub === 'demo') return { text: showcaseText(PRESET_NAMES) + languageShowcase(await localeOf($, name)) }
-    if (sub === 'diffs') return { text: DIFFS_TEXT }
-    if (sub === 'setup') return { text: await setup($, picked, e.origin, name, third) }
-    if (sub === 'copy') {
-      const reply = (await $.session.messages()).findLast(m => m.role === 'assistant' && m.text.trim())
-      if (!reply) return { text: 'Nothing to copy yet.' }
-      const code = name === 'code' ? nestedBlocks(parseCached(reply.text)).findLast(b => b.kind === 'code') : undefined
-      if (name === 'code' && code?.kind !== 'code') return { text: 'The last reply has no code block.' }
-      const result = await $.ui.copy({ text: code?.kind === 'code' ? code.lines.join('\n') : reply.text })
-      return { text: result.isCopied ? `Copied the last ${code ? 'code block' : 'reply'}.` : `Copy failed: ${result.reason}` }
-    }
-    if (sub === 'demo-rtl') {
-      terminal = await probe($, style, probes)
-      return { text: rtlShowcaseText() }
-    }
-    if (sub !== 'theme') return { text: helpText(PRESET_NAMES) }
-    if (!name) return { text: options.theme === 'random' ? `current: ${picked.theme} (random)\nkeep it: /prismantis theme ${picked.theme}` : `current: ${picked.theme}` }
-    if (!THEME_ARGS.includes(name)) return { text: `Unknown theme "${name}". Themes: ${PRESET_NAMES.join(', ')}, random` }
-    return { text: await setTheme($, picked, name) }
-  })
-
-  if (style.releaseNotes) on('command.run', { command: NOTES_RUN_ID }, async ($, e) => releaseNotes($, e.args))
 
   on('ui.render', { component: 'TurnDuration' }, async ($, e) => {
     const at = style.clock === 'off' ? undefined : endedAt(await read($, turnEnds), e.props.durationMs, await firstDrawn($, e.requestId))

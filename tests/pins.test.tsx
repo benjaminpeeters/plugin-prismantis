@@ -13,7 +13,7 @@ import { resolveStyle } from '../hooks/theme'
 import { DECIDED, checkedSpec } from '../hooks/trials'
 import type { CommandItem, OpenItem, ReplyPin } from '../types'
 import { labelled } from './buttons'
-import { recordToasts, runResult } from './clipboard-env'
+import { keepRows, recordToasts, runResult, startSession } from './clipboard-env'
 import { DEFAULTS } from './manifest-defaults'
 
 const REPLY = [
@@ -102,17 +102,9 @@ test('the pin looks decided in the pins trial stay in the decided list, so none 
 })
 
 const start = async ($: Engine, on: On, messages: SessionMessage[], kept: SessionMessage[] = [], env: Record<string, string> = {}) => {
-  const rows = [...kept]
-  mock.clock(on, { now: AT })
-  on('session.messages', (_, e) => ({ value: (e as { name?: string }).name === undefined ? messages : rows.filter(row => row.name === (e as { name?: string }).name) }))
-  on('session.append', (_, e, next) => {
-    rows.push({ role: 'user', text: '', toolUses: [], name: e.message.name, data: e.message.data })
-    return next(e)
-  })
-  on('tool.register', (_, e) => ({ value: { tool: `mcp__prismantis__${e.name}` } }))
+  const { rows } = keepRows(on, messages, kept, AT)
   mock.env(on, env)
-  on('session.start', () => ({ cwd: '/tmp' }))
-  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  await startSession($, on)
   return rows
 }
 

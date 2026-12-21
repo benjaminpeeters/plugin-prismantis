@@ -5,7 +5,7 @@ import { isDraftLang } from './draft'
 import type { Handoff } from './handoff'
 import { HANDOFF_TOOL, isHandoffLang, parseHandoff, toolHandoff } from './handoff'
 import { FENCE, closerOf } from './markdown'
-import { NOTES_RUN_ID, NOTES_SHOWN } from './notes'
+import { runName } from './notes'
 import { STEPS_TOOL, toolSteps } from './steps'
 
 const NAME = `${SLASH_NAME}(?![\\w:/-]|\\.\\w)`
@@ -13,8 +13,6 @@ const NAME = `${SLASH_NAME}(?![\\w:/-]|\\.\\w)`
 const MENTION = new RegExp(`(?<![\\w/.~\\\\$@:-])${NAME}`, 'g')
 
 const LEADING = new RegExp(`^${NAME}`)
-
-const ALIASES: readonly (readonly string[])[] = [[NOTES_SHOWN, NOTES_RUN_ID]]
 
 const nameOf = (raw: string): string[] => {
   const name = raw.replace(/[:-]+$/, '')
@@ -76,12 +74,10 @@ export const scanReply = (answer: string): ReplyScan => {
   return { named: [...new Set(named)], handed: blocksHanded(blocks) }
 }
 
-const canonical = (name: string): string => ALIASES.find(group => group.includes(name))?.[0] ?? name
-
 export const unhanded = (named: readonly string[], commands: readonly { name: string }[], handed: readonly string[]): string[] => {
-  const known = new Set(commands.map(c => canonical(c.name)))
-  const given = new Set(handed.map(canonical))
-  return named.filter(name => known.has(canonical(name)) && !given.has(canonical(name)))
+  const known = new Set(commands.map(c => runName(c.name)))
+  const given = new Set(handed.map(runName))
+  return named.filter(name => known.has(runName(name)) && !given.has(runName(name)))
 }
 
 const handedBy = (use: TurnStepToolUse): string[] => {

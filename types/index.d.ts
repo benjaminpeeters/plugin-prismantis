@@ -104,6 +104,8 @@ export type EndedRun = (BackgroundRun & { state: 'done'; endedAt: number } & Bac
 
 export type ShellRun = RunningRun | EndedRun
 
+export type CanonicalFill = { readonly command: string; readonly args: string; readonly __brand: 'CanonicalFill' }
+
 declare module 'claude-code' {
   interface EngineInterface {
     prismantis: Prismantis<RenderSurface, RenderElement>
@@ -115,6 +117,7 @@ declare module 'claude-code' {
       unfolded: string[]
       agentCalls: Record<string, string>
       handoffRuns: Record<string, RunMark>
+      pendingFills: Record<string, CanonicalFill>
       stepsStatus: Record<string, Verdict>
       trialState: Shaped<TrialState>
       bandFocus: TrialFocus
