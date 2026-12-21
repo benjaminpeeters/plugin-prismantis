@@ -4,7 +4,6 @@ export type Sent = { text: string; at: number }
 export type TurnEnd = { durationMs: number; at: number }
 
 const KEEP = 500
-const SLACK_MS = 2000
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 const two = (n: number) => String(n).padStart(2, '0')
@@ -30,19 +29,6 @@ export const withRecord = <T>(list: readonly T[], record: T): T[] => [...list, r
 export const sentAt = (sent: readonly Sent[], text: string, drawnAt: number): number | undefined => {
   const key = promptKey(text)
   return sent.findLast(one => one.text === key && one.at <= drawnAt)?.at
-}
-
-export const endedAt = (ends: readonly TurnEnd[], durationMs: number, drawnAt: number): number | undefined => turnOf(ends, durationMs, drawnAt)?.at
-
-// The record of the turn a footer closes: the closest duration, ended before the footer was drawn.
-export const turnOf = <T extends TurnEnd>(ends: readonly T[], durationMs: number, drawnAt: number): T | undefined => {
-  let best: T | undefined
-  for (const end of ends) {
-    if (end.at > drawnAt) continue
-    const gap = Math.abs(end.durationMs - durationMs)
-    if (gap <= SLACK_MS && (best === undefined || gap <= Math.abs(best.durationMs - durationMs))) best = end
-  }
-  return best
 }
 
 // A turn's final answer, for the footer's copy button; fewer kept than turn ends, as each holds a reply.

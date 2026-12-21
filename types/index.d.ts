@@ -8,7 +8,7 @@ export type Prismantis<Surface, Drawing> = {
   markdown: (args: PrismantisMarkdownArgs<Surface>) => Promise<Drawing | undefined>
 }
 
-export type TurnWindow = { turnId: string; start: number; tool?: number; end?: number }
+export type TurnWindow = { turnId: string; hasTool: boolean }
 
 export type RunMark = 'ran' | 'failed'
 
@@ -42,7 +42,11 @@ export type TrialRun = {
 }
 
 export type TrialState = { runs: TrialRun[]; band: number | null }
-export type ContinuingStep = { turnId: string; index: number; at: number; end?: number }
+export type StoredPlace = 'continuing' | 'after-tool' | 'before-tool' | 'outside'
+
+export type RowPlace = StoredPlace | 'earlier'
+
+export type RowMark = { kind: 'stored'; place: StoredPlace; at: number } | { kind: 'footer'; endedAt: number }
 
 export type MarkFlow = { continued: Record<string, true>; mixed: Record<string, true> }
 
@@ -129,21 +133,21 @@ declare module 'claude-code' {
       openFound: Shaped<OpenFound>
       pinnedIds: string[]
       sent: { text: string; at: number }[]
-      turnEnds: { durationMs: number; at: number }[]
       replies: { durationMs: number; at: number; text: string }[]
       turnSteps: Record<string, true>
       handedOver: Record<string, string[]>
       reminderPending: string[]
       reminderTurns: string[]
-      turnWindows: TurnWindow[]
+      turnWindow: TurnWindow | null
       markFlow: MarkFlow
-      continuingSteps: ContinuingStep[]
+      openSteps: string[]
       placeOrder: string[]
       setupAt: number
       setupFocus: string
       setupLand: string
       foundPaths: string[]
-      drawn: StateFamily<number>
+      markedRows: string[]
+      rowMark: StateFamily<RowMark | null>
     }
   }
 }

@@ -1,7 +1,6 @@
 import type { SessionMessage } from 'claude-code'
 
-import type { ContinuingStep, MarkFlow, TurnWindow } from '../types'
-import { withRecord } from './clock'
+import type { MarkFlow, RowPlace, StoredPlace, TurnWindow } from '../types'
 
 type Turn = { texts: { text: string; afterTool: boolean }[]; hasTools: boolean }
 
@@ -67,12 +66,6 @@ export const markFlow = (messages: readonly SessionMessage[], tools: readonly st
   return withFlow(NO_FLOW, flow)
 }
 
-export const continuesAt = (steps: readonly ContinuingStep[], drawnAt: number): boolean =>
-  steps.some(step => step.at <= drawnAt && (step.end === undefined || drawnAt <= step.end))
-
-export const endStep = (steps: readonly ContinuingStep[], turnId: string, index: number, at: number): ContinuingStep[] =>
-  steps.map(step => (step.turnId === turnId && step.index === index && step.end === undefined ? { ...step, end: at } : step))
-
 const recent = <T>(record: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(record).slice(-KEEP))
 
 const unmixed = <T>(record: Record<string, T>, mixed: Record<string, true>): Record<string, T> =>
@@ -86,28 +79,47 @@ export const withFlow = (kept: MarkFlow, found: MarkFlow): MarkFlow => {
   }
 }
 
-const isOpen = (window: TurnWindow | undefined): window is TurnWindow => window !== undefined && window.end === undefined
+export const toolSeen = (window: TurnWindow | null): TurnWindow | null => (window === null || window.hasTool ? window : { ...window, hasTool: true })
 
-const withLast = (windows: TurnWindow[], last: TurnWindow): TurnWindow[] => [...windows.slice(0, -1), last]
+export const windowClosed = (window: TurnWindow | null, turnId: string): TurnWindow | null => (window?.turnId === turnId ? null : window)
 
-export const openWindow = (windows: TurnWindow[], turnId: string, at: number): TurnWindow[] => {
-  const last = windows[windows.length - 1]
-  if (isOpen(last) && last.turnId === turnId) return windows
-  return withRecord(isOpen(last) ? withLast(windows, { ...last, end: at }) : windows, { turnId, start: at })
+export const TURN_FOOTER = 'turn_duration'
+
+export type AppendedRow = { type: string; isMeta?: true; content: readonly { type: string }[] }
+
+export const drawsAsMessage = (door: string, row: AppendedRow): boolean => {
+  if (row.isMeta === true) return false
+  if (row.type === 'user') return door === 'prompt' || door === 'delivery'
+  return row.type === 'assistant' && door === 'response' && row.content.some(block => block.type === 'text')
 }
 
-export const toolInWindow = (windows: TurnWindow[], at: number): TurnWindow[] => {
-  const last = windows[windows.length - 1]
-  return isOpen(last) && last.tool === undefined ? withLast(windows, { ...last, tool: at }) : windows
+export const stepKey = (turnId: string, index: number): string => `${turnId}:${index}`
+
+export const placeOf = (openSteps: readonly string[], window: TurnWindow | null): StoredPlace => {
+  if (openSteps.length > 0) return 'continuing'
+  if (window === null) return 'outside'
+  return window.hasTool ? 'after-tool' : 'before-tool'
 }
 
-export const closeWindow = (windows: TurnWindow[], turnId: string, at: number): TurnWindow[] => {
-  const last = windows[windows.length - 1]
-  return isOpen(last) && last.turnId === turnId ? withLast(windows, { ...last, end: at }) : windows
+export const markedIn = (index: readonly string[], id: string, max: number): { index: string[]; evicted: string[] } => {
+  const kept = [...index.filter(other => other !== id), id]
+  const over = Math.max(0, kept.length - max)
+  return { index: kept.slice(over), evicted: kept.slice(0, over) }
 }
 
-export const isStep = (windows: readonly TurnWindow[], steps: Readonly<Record<string, true>>, drawnAt: number, text: string): boolean => {
-  const window = windows.findLast(w => w.start <= drawnAt && (w.end === undefined || drawnAt <= w.end))
-  if (window) return window.tool !== undefined && window.tool <= drawnAt
-  return Object.hasOwn(steps, text)
+export type FooterSide = { kind: 'row'; row: string } | { kind: 'ended'; at: number }
+
+export type FooterPair = { kind: 'idle' } | FooterSide
+
+export type FooterMark = { row: string; at: number }
+
+export const paired = (pair: FooterPair, side: FooterSide): { pair: FooterPair; mark?: FooterMark } => {
+  if (side.kind === 'row' && pair.kind === 'ended') return { pair: { kind: 'idle' }, mark: { row: side.row, at: pair.at } }
+  if (side.kind === 'ended' && pair.kind === 'row') return { pair: { kind: 'idle' }, mark: { row: pair.row, at: side.at } }
+  return { pair: side }
+}
+
+export const isStep = (place: RowPlace, steps: Readonly<Record<string, true>>, text: string): boolean => {
+  if (place === 'outside' || place === 'earlier') return Object.hasOwn(steps, text)
+  return place === 'after-tool'
 }

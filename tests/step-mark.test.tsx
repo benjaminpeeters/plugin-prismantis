@@ -2,7 +2,8 @@ import type { On, SessionMessage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { closeWindow, isStep, openWindow, stepTexts, toolInWindow } from '../hooks/turns'
+import { drawsAsMessage, isStep, markedIn, paired, placeOf, stepKey, stepTexts, toolSeen, windowClosed } from '../hooks/turns'
+import { stored } from './rows'
 
 const prompt = (text: string): SessionMessage => ({ role: 'user', text, toolUses: [] })
 const results: SessionMessage = { role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: 'r1', text: 'ok', isError: false }] }
@@ -49,31 +50,64 @@ test('a text that is a step in one turn and not in another is never marked; a st
   ])).toEqual({ 'One more look:': true, 'All pass.': true })
 })
 
-test('a turn window records its start, its first tool call and its end, and a row is a step when drawn after that tool call', () => {
-  const opened = openWindow([], 't1', 100)
-  expect(openWindow(opened, 't1', 150)).toBe(opened)
-  const tooled = toolInWindow(opened, 200)
-  expect(toolInWindow(tooled, 300)).toBe(tooled)
-  expect(tooled).toEqual([{ turnId: 't1', start: 100, tool: 200 }])
-  expect(closeWindow(tooled, 't0', 400)).toBe(tooled)
-  const closed = closeWindow(tooled, 't1', 400)
-  expect(closed).toEqual([{ turnId: 't1', start: 100, tool: 200, end: 400 }])
-  expect(toolInWindow(closed, 500)).toBe(closed)
-  expect(isStep(closed, {}, 150, 'x')).toBe(false)
-  expect(isStep(closed, {}, 250, 'x')).toBe(true)
-  expect(isStep(closed, { x: true }, 50, 'x')).toBe(true)
-  expect(isStep(closed, { x: true }, 450, 'y')).toBe(false)
+test('a turn window records whether a tool ran in it, and a row is a step when stored after that tool call', () => {
+  const opened = { turnId: 't1', hasTool: false }
+  const tooled = toolSeen(opened)
+  expect(tooled).toEqual({ turnId: 't1', hasTool: true })
+  expect(toolSeen(tooled)).toBe(tooled)
+  expect(toolSeen(null)).toBeNull()
+  expect(windowClosed(tooled, 't0')).toBe(tooled)
+  expect(windowClosed(tooled, 't1')).toBeNull()
+  expect(placeOf([], opened)).toBe('before-tool')
+  expect(placeOf([], tooled)).toBe('after-tool')
+  expect(placeOf([], null)).toBe('outside')
+  expect(isStep('before-tool', { x: true }, 'x')).toBe(false)
+  expect(isStep('after-tool', {}, 'x')).toBe(true)
+  expect(isStep('outside', { x: true }, 'x')).toBe(true)
+  expect(isStep('outside', { x: true }, 'y')).toBe(false)
 })
 
-test('a new turn closes a window its turn.complete never closed, so its rows take nothing from the old turn', () => {
-  const stale = toolInWindow(openWindow([], 't1', 100), 200)
-  const windows = closeWindow(toolInWindow(openWindow(stale, 't2', 300), 400), 't2', 500)
-  expect(windows).toEqual([{ turnId: 't1', start: 100, tool: 200, end: 300 }, { turnId: 't2', start: 300, tool: 400, end: 500 }])
-  expect(isStep(windows, {}, 350, 'x')).toBe(false)
-  for (const { start, tool, end } of windows) {
-    expect(start <= (tool ?? start)).toBe(true)
-    expect((tool ?? start) <= (end ?? Number.POSITIVE_INFINITY)).toBe(true)
-  }
+test('a row stored while a continuing step is open continues it; a row with no mark is judged by its text alone, whatever opens later', () => {
+  expect(stepKey('t1', 1)).toBe('t1:1')
+  expect(placeOf([stepKey('t1', 1)], { turnId: 't1', hasTool: true })).toBe('continuing')
+  expect(placeOf([], { turnId: 't1', hasTool: true })).toBe('after-tool')
+  expect(isStep('continuing', { x: true }, 'x')).toBe(false)
+  expect(isStep('earlier', { x: true }, 'x')).toBe(true)
+  expect(isStep('earlier', {}, 'x')).toBe(false)
+})
+
+test('the marked rows keep the newest within the bound: a row marked again moves to the end, and the oldest, a left conversation\'s first, are let go', () => {
+  const marks = ['left1', 'left2', 'a']
+  expect(markedIn(marks, 'b', 4)).toEqual({ index: ['left1', 'left2', 'a', 'b'], evicted: [] })
+  expect(markedIn(marks, 'b', 3)).toEqual({ index: ['left2', 'a', 'b'], evicted: ['left1'] })
+  expect(markedIn(marks, 'b', 2)).toEqual({ index: ['a', 'b'], evicted: ['left1', 'left2'] })
+  expect(markedIn(marks, 'left1', 3)).toEqual({ index: ['left2', 'a', 'left1'], evicted: [] })
+})
+
+test('a footer row and its turn end pair in either order, the second one writing the mark', () => {
+  expect(paired({ kind: 'idle' }, { kind: 'row', row: 'f1' })).toEqual({ pair: { kind: 'row', row: 'f1' } })
+  expect(paired({ kind: 'row', row: 'f1' }, { kind: 'ended', at: 5 })).toEqual({ pair: { kind: 'idle' }, mark: { row: 'f1', at: 5 } })
+  expect(paired({ kind: 'idle' }, { kind: 'ended', at: 5 })).toEqual({ pair: { kind: 'ended', at: 5 } })
+  expect(paired({ kind: 'ended', at: 5 }, { kind: 'row', row: 'f2' })).toEqual({ pair: { kind: 'idle' }, mark: { row: 'f2', at: 5 } })
+})
+
+test('a second footer row or a second turn end before its other half replaces the first, so only the newest half waits', () => {
+  expect(paired({ kind: 'row', row: 'f1' }, { kind: 'row', row: 'f2' })).toEqual({ pair: { kind: 'row', row: 'f2' } })
+  expect(paired({ kind: 'ended', at: 5 }, { kind: 'ended', at: 9 })).toEqual({ pair: { kind: 'ended', at: 9 } })
+})
+
+test('only rows that draw as a message are marked: a prompt, a delivery and a reply with text; no tool row, tool call, thinking or hidden row', () => {
+  const text = [{ type: 'text' }]
+  expect(drawsAsMessage('prompt', { type: 'user', content: text })).toBe(true)
+  expect(drawsAsMessage('delivery', { type: 'user', content: text })).toBe(true)
+  expect(drawsAsMessage('response', { type: 'assistant', content: text })).toBe(true)
+  expect(drawsAsMessage('response', { type: 'assistant', content: [{ type: 'thinking' }, { type: 'text' }] })).toBe(true)
+  expect(drawsAsMessage('prompt', { type: 'user', isMeta: true, content: text })).toBe(false)
+  expect(drawsAsMessage('tool-result', { type: 'user', content: [{ type: 'tool_result' }] })).toBe(false)
+  expect(drawsAsMessage('response', { type: 'assistant', content: [{ type: 'tool_use' }] })).toBe(false)
+  expect(drawsAsMessage('response', { type: 'assistant', content: [{ type: 'thinking' }] })).toBe(false)
+  expect(drawsAsMessage('notice', { type: 'system', content: text })).toBe(false)
+  expect(drawsAsMessage('attachment', { type: 'attachment', content: text })).toBe(false)
 })
 
 const transcript = (on: On) => on('session.messages', () => ({ value: conversation }))
@@ -110,13 +144,15 @@ for (const surface of ['terminal', 'desktop'] as const) {
     surface,
   })
 
-  test(`stepMark on ${surface}: a row drawn in a running turn gets its rule from the turn's tool calls, and keeps it when the turn ends`, { options: { stepMark: true } }, async ($, on) => {
+  test(`stepMark on ${surface}: a row stored in a running turn gets its rule from the turn's tool calls, and keeps it when the turn ends`, { options: { stepMark: true } }, async ($, on) => {
     const clock = await start($, on)
     await $.turn.start({ text: 'fix the other loop', turnId: 't1' })
-    const opening = await $.ui.mount(message('Looking at it:'))
+    await stored($, 'r1', 'Looking at it:')
+    const opening = await $.ui.mount({ ...message('Looking at it:'), requestId: 'r1' })
     await clock.advance(1000)
     await $.tool.call({ tool: 'Read', file_path: '/tmp/a.ts' })
-    const answer = await $.ui.mount(message('Fixed it too.'))
+    await stored($, 'r2', 'Fixed it too.')
+    const answer = await $.ui.mount({ ...message('Fixed it too.'), requestId: 'r2' })
     expect(await opening.find(rule)).toBeUndefined()
     expect((await answer.find(rule))?.props.dimColor).toBe(true)
     expect((await answer.find({ type: 'Text', text: /^Fixed it too\.$/ }))?.props.dimColor).toBeUndefined()

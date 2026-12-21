@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { clockText, endedAt, sentAt } from '../hooks/clock'
+import { clockText, sentAt } from '../hooks/clock'
 import { FIGURE_HINT } from '../hooks/figure'
 import { parse } from '../hooks/markdown'
 import { PRESET_BACKGROUNDS, PRESET_NAMES, PRESETS } from '../hooks/presets'
@@ -12,6 +12,7 @@ import type { Theme } from '../hooks/theme'
 import { EDIT_NOTES, PRISM_COLORS, bashEdits, columnWidths, contrast, describeShell, diffLines, diffTint, fullHue, movesTree, onTint, pathLanguage, previewBand, tint, wordTint, errorReason, formatDuration, groupSummary, isReadOnlyCall, programsOf, refusalReason, rememberCall, shortTarget, shortenPaths, withoutBashEdits } from '../hooks/render'
 import { claudeAt } from './claude-version'
 import { DEFAULTS } from './manifest-defaults'
+import { footerRow, promptRow } from './rows'
 
 const t = PRESETS['catppuccin-mocha']
 const BUTTON_PROBE = 'TextButtonProbe'
@@ -435,25 +436,21 @@ test('clock times read as 24h or 12h, with the date when not today', () => {
   expect(clockText(local(9, 23, 5), now, '24h')).toBe('Oct 9 23:05')
 })
 
-test('a row takes the newest matching time recorded before it was first drawn', () => {
+test('a prompt row takes the newest matching send recorded before the row was stored', () => {
   const list = [{ text: 'again', at: 1 }, { text: 'hi there', at: 2 }, { text: 'again', at: 3 }]
   expect(sentAt(list, 'again', 2)).toBe(1)
   expect(sentAt(list, ' hi   there\n', 2)).toBe(2)
   expect(sentAt(list, 'again', 3)).toBe(3)
   expect(sentAt(list, 'again', 0)).toBeUndefined()
   expect(sentAt(list, 'never sent', 9)).toBeUndefined()
-  const ends = [{ durationMs: 5000, at: 10 }, { durationMs: 60000, at: 20 }, { durationMs: 5200, at: 30 }]
-  expect(endedAt(ends, 5200, 30)).toBe(30)
-  expect(endedAt(ends, 5200, 29)).toBe(10)
-  expect(endedAt(ends, 60400, 30)).toBe(20)
-  expect(endedAt(ends, 90000, 30)).toBeUndefined()
 })
 
 test('clock adds the end time to the turn footer', { options: { clock: '24h' } }, async ($, on) => {
   mock.clock(on, { now: local(10, 14, 32) })
   on('turn.complete', async (_$, e) => ({ text: e.answer }))
+  await footerRow($, 'f1')
   await $.turn.complete({ answer: 'done', durationMs: 380000, isAborted: false, turnId: 't1', reason: 'answer' })
-  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'TurnDuration', props: { word: 'Baked', durationMs: 380000 } })
+  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'TurnDuration', requestId: 'f1', props: { word: 'Baked', durationMs: 380000 } })
   expect((await ui.find({ type: 'Text', text: /^14:32$/ }))?.props.color).toBe(t.number)
   await ui.unmount()
 })
@@ -461,8 +458,9 @@ test('clock adds the end time to the turn footer', { options: { clock: '24h' } }
 test('turnDurationColor draws the whole turn footer in one color', { options: { clock: '24h', turnDurationColor: '#6c7086' } }, async ($, on) => {
   mock.clock(on, { now: local(10, 14, 32) })
   on('turn.complete', async (_$, e) => ({ text: e.answer }))
+  await footerRow($, 'f1')
   await $.turn.complete({ answer: 'done', durationMs: 380000, isAborted: false, turnId: 't1', reason: 'answer' })
-  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'TurnDuration', props: { word: 'Baked', durationMs: 380000 } })
+  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'TurnDuration', requestId: 'f1', props: { word: 'Baked', durationMs: 380000 } })
   expect((await ui.find({ type: 'Text', text: /^✻ Baked for / }))?.props.color).toBe('#6c7086')
   expect((await ui.find({ type: 'Text', text: /^6m 20s$/ }))?.props.color).toBe('#6c7086')
   expect((await ui.find({ type: 'Text', text: /^14:32$/ }))?.props.color).toBe('#6c7086')
@@ -504,6 +502,7 @@ test('an old turn line that redraws never takes a later end with a close duratio
   const line = (id: string) => $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'TurnDuration', requestId: id, props: { word: 'Baked', durationMs: 5000 } })
   const old = await line('old')
   await clock.advance(60000)
+  await footerRow($, 'new')
   await $.turn.complete({ answer: 'done', durationMs: 5100, isAborted: false, turnId: 't2', reason: 'answer' })
   await old.redraw()
   expect(await old.find({ type: 'Text', text: /^14:01$/ })).toBeUndefined()
@@ -931,6 +930,7 @@ test('clock puts the send time before your prompt', { options: { clock: '24h' } 
   mock.clock(on, { now: local(10, 9, 7, 3) })
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
   await $.prompt.submit({ text: 'how many frog raids?', wait: false, origin: { kind: 'composer' } })
+  await promptRow($, 'row-1', 'how many frog raids?')
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...prompt('how many frog raids?', 'composer', surface), requestId: 'row-1' })
     expect((await ui.find({ type: 'Text', text: /^09:07 $/ }))?.props.color).toBe(t.codeComment)
@@ -947,6 +947,7 @@ test('an old prompt row that redraws after a resume never takes a later send tim
   const old = await $.ui.mount({ ...prompt('again'), requestId: 'old' })
   await clock.advance(60000)
   await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+  await promptRow($, 'new', 'again')
   await old.redraw()
   expect(await old.find({ type: 'Text', text: /^\d\d:\d\d $/ })).toBeUndefined()
   const fresh = await $.ui.mount({ ...prompt('again'), requestId: 'new' })
@@ -963,7 +964,8 @@ test('clock with promptStyle off stamps the engine row', { options: { clock: '24
     return <Text>{e.component === 'UserMessage' ? String(e.props.text) : 'engine'}</Text>
   })
   await $.prompt.submit({ text: 'hi', wait: false, origin: { kind: 'composer' } })
-  const ui = await $.ui.mount(prompt('hi'))
+  await promptRow($, 'p1', 'hi')
+  const ui = await $.ui.mount({ ...prompt('hi'), requestId: 'p1' })
   expect(await ui.find({ type: 'Text', text: /^\[09:07\] hi$/ })).toBeDefined()
   await ui.unmount()
 })

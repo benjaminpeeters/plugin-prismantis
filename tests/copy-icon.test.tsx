@@ -4,6 +4,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { labelled } from './buttons'
 import { recordCopies, recordToasts } from './clipboard-env'
+import { footerRow } from './rows'
 
 const message = (text: string, surface: 'terminal' | 'desktop' = 'terminal') => ({
   plugin: 'prismantis',
@@ -13,11 +14,12 @@ const message = (text: string, surface: 'terminal' | 'desktop' = 'terminal') => 
   surface,
 })
 
-const footer = { plugin: 'prismantis', surface: 'terminal' as const, component: 'TurnDuration' as const, props: { word: 'Cogitated', durationMs: 354000 } }
+const footer = { plugin: 'prismantis', surface: 'terminal' as const, component: 'TurnDuration' as const, requestId: 'f1', props: { word: 'Cogitated', durationMs: 354000 } }
 
 const finish = async ($: Engine, on: On, answer: string) => {
   mock.clock(on, { now: new Date(2026, 9, 10, 18, 31).getTime() })
   on('turn.complete', async (_$, e) => ({ text: e.answer }))
+  await footerRow($, 'f1')
   await $.turn.complete({ answer, durationMs: 354000, isAborted: false, turnId: 't1', reason: 'answer' })
 }
 

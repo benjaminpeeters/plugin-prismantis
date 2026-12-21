@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { CommandRunInput, CommandRunResult, EngineInterface, PluginOptions, PromptFillArgs, PromptOrigin, PromptSubmitInput, Register, RenderElement, RenderSurface, SessionMessage, TurnCompleteInput, TurnStepToolUse } from 'claude-code'
 
-import { clockText, endedAt, promptKey, sentAt, turnOf, withRecord, withReply } from './clock'
+import { clockText, promptKey, sentAt, withRecord, withReply } from './clock'
 import type { Formula } from './latex'
 import { LATEX_DPR, LATEX_FONT_PX, MAX_IMAGE_BYTES, fitImage, fitsImage, imageFile, imageOf, keepFormulas, mathOf, padFor, pickFormula, pngSize, ratexColor, renderedOf } from './latex'
 import type { Block } from './markdown'
@@ -27,7 +27,7 @@ import type { Afterwards, Launcher, PanePlan, TerminalRunner } from './shell'
 import { DETACHERS, LAUNCHER_NAMES, NO_DETACHER, NO_PARTIAL, LIST_ARGV, MACOS_LAUNCHER, backgroundArgv, customArgv, gotoArgv, isIdleShell, paneArgv, paneIdOf, panePlan, pathDirs, psArgv, reuseLine, posixShell, runFiles, runScript, runsDir, sendTextArgv, statusEnds, tabArgv, terminalArgv, windowArgv, withPiece, withRest, runnerWord } from './shell'
 import type { Opening, PlaceKind, Places } from './places'
 import { without } from './places'
-import type { CanonicalFill, BandSite, BackgroundEnding, ContinuingStep, FoldState, LostEnding, OpenFound, OpenItem, OpenMarks, RunFiles, RunMark, RunView, RunningRun, ShellRun, TerminalEnding, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
+import type { CanonicalFill, BandSite, BackgroundEnding, FoldState, LostEnding, OpenFound, OpenItem, OpenMarks, RunFiles, RunMark, RunView, RowMark, RowPlace, RunningRun, ShellRun, StoredPlace, TerminalEnding, TrialFocus, TrialRun, TrialState, TurnWindow, Verdict } from '../types'
 import type { StepProblem, StepSet, StepTools } from './steps'
 import { STEPS_SAMPLE, STEPS_TOOL, STEPS_TOOL_SPEC, cycled, drawSteps, statusKey, stepsOpenings, stepsResult, toolSteps } from './steps'
 import type { TrialFeature, TrialShown, TrialSpec, TrialView } from './trials'
@@ -41,7 +41,8 @@ import type { PinEvent } from './pins'
 import type { CommandItem, PinItem, ShellRunner } from '../types'
 import { PIN_GLYPH, PIN_ROW, commandPinLabel, commandPinOf, commandPinOff, drawReplyIcon, isPinOpen, pinInk, pinOf, pinOff, pinOffOf, pinnedAgain, pinnedSubjects, pinsFrom, replyInk } from './pins'
 import { ANSWER_RESULT, ANSWER_TOOL, ANSWER_TOOL_SPEC, FOUND_SHAPE, ITEM_AT_ROW, NOTHING_FOUND, NO_MARKS, NO_QUESTION_WAITING, OPEN_SHAPE, RECEIVED_ROW, RESOLVE_RESULT, RESOLVE_TOOL, RESOLVE_TOOL_SPEC, allWaiting, answersFrom, receivedFrom, receivedRow, broughtBack, closedIds, matchedItems, openTests, questionNote, questionsIn, stampsFrom, timesOfItems, toggledMore, toolAnswer, unansweredKey, toolResolve, unknownItem, commandItems, commandsWithPins, isKeyedByUser, FAILED_ROW, RAN_ROW, failedRow, failuresFrom, failureReport, ranFrom, ranItem, ranRow, isSentForUser, readOrigin, undeclaredOriginNotice, withAsked, withQuestionNote, withClosedAll, withCopied, withRetired, withRowClosed } from './open-items'
-import { NO_FLOW, closeWindow, continuesAt, endStep, markFlow, isStep, nextMarkOnly, openWindow, stepTexts, toolInWindow, withFlow } from './turns'
+import { NO_FLOW, TURN_FOOTER, drawsAsMessage, markFlow, isStep, markedIn, nextMarkOnly, paired, placeOf, stepKey, stepTexts, toolSeen, windowClosed, withFlow } from './turns'
+import type { FooterMark, FooterPair, FooterSide } from './turns'
 import { renderLine } from './render-log'
 import type { Entry, NotesView, Release, Versions } from './notes'
 import { NOTES_SHOWN, NOTES_RUN_ID, NOTES_SEEN, PICK_ARG, PICK_CHOICES, entryPrompt, notesText, notesViewOf, patternsOf, pickReleases, releaseView, releasesOf, seenAfter, summaryPrompt, withNote } from './notes'
@@ -144,20 +145,21 @@ const shellRuns = atom({ plugin: 'prismantis', key: 'shellRuns' } as const, {} a
 const SHELL_ENTRIES_KEPT = 200
 const RUNS_PER_ENTRY = 5
 const flowState = atom({ plugin: 'prismantis', key: 'markFlow' } as const, NO_FLOW)
-const continuingSteps = atom({ plugin: 'prismantis', key: 'continuingSteps' } as const, [] as ContinuingStep[])
+const openSteps = atom({ plugin: 'prismantis', key: 'openSteps' } as const, [] as string[])
 const placeOrder = atom({ plugin: 'prismantis', key: 'placeOrder' } as const, [] as string[])
 const sent = atom({ plugin: 'prismantis', key: 'sent' } as const, [])
-const turnEnds = atom({ plugin: 'prismantis', key: 'turnEnds' } as const, [])
 const replies = atom({ plugin: 'prismantis', key: 'replies' } as const, [])
 const turnSteps = atom({ plugin: 'prismantis', key: 'turnSteps' } as const, {} as Record<string, true>)
 const handedOver = atom({ plugin: 'prismantis', key: 'handedOver' } as const, {} as HandedOver)
 const reminderPending = atom({ plugin: 'prismantis', key: 'reminderPending' } as const, [] as string[])
 const reminderTurns = atom({ plugin: 'prismantis', key: 'reminderTurns' } as const, [] as string[])
-const turnWindows = atom({ plugin: 'prismantis', key: 'turnWindows' } as const, [] as TurnWindow[])
+const turnWindow = atom({ plugin: 'prismantis', key: 'turnWindow' } as const, null as TurnWindow | null)
 const setupAt = atom({ plugin: 'prismantis', key: 'setupAt' } as const, 0)
 const setupFocus = atom({ plugin: 'prismantis', key: 'setupFocus' } as const, '')
 const setupLand = atom({ plugin: 'prismantis', key: 'setupLand' } as const, '')
 const foundPaths = atom({ plugin: 'prismantis', key: 'foundPaths' } as const, [])
+const markedRows = atom({ plugin: 'prismantis', key: 'markedRows' } as const, [] as string[])
+const ROWS_KEPT = 2000
 
 const flowTools = (style: Style): string[] => [...(style.handoff ? [HANDOFF_TOOL] : []), ANSWER_TOOL]
 
@@ -172,19 +174,11 @@ const settleFlow = async ($: EngineInterface, style: Style, markOnly: Map<string
   await readFlow($, style)
 }
 
-const continuesCard = async ($: EngineInterface, text: string, requestId: string): Promise<boolean> => {
-  if ((await read($, flowState)).continued[text.trim()] === true) return true
-  const live = await read($, continuingSteps)
-  return live.length > 0 && continuesAt(live, await firstDrawn($, requestId))
-}
+const continuesCard = async ($: EngineInterface, text: string, place: RowPlace): Promise<boolean> =>
+  place === 'continuing' || (await read($, flowState)).continued[text.trim()] === true
 
 const noteContinued = async ($: EngineInterface, text: string): Promise<void> => {
   await update($, flowState, kept => withFlow(kept, { ...NO_FLOW, continued: { [text]: true } }))
-}
-
-const endContinuingStep = async ($: EngineInterface, turnId: string, index: number): Promise<void> => {
-  const at = await $.clock.now()
-  await update($, continuingSteps, list => endStep(list, turnId, index, at))
 }
 
 const readTurnSteps = async ($: EngineInterface): Promise<void> => {
@@ -192,19 +186,53 @@ const readTurnSteps = async ($: EngineInterface): Promise<void> => {
   await update($, turnSteps, () => steps)
 }
 
-const moveWindow = async ($: EngineInterface, move: (windows: TurnWindow[], at: number) => TurnWindow[]): Promise<void> => {
-  const at = await $.clock.now()
-  const windows = await read($, turnWindows)
-  if (move(windows, at) !== windows) await update($, turnWindows, latest => move(latest, at))
+const livePlace = async ($: EngineInterface): Promise<StoredPlace> => placeOf(await read($, openSteps), await read($, turnWindow))
+
+const markRow = async ($: EngineInterface, id: string, mark: RowMark): Promise<void> => {
+  await $.state.set({ plugin: 'prismantis', key: 'rowMark', id }, mark)
+  let evicted: string[] = []
+  await update($, markedRows, index => {
+    const next = markedIn(index, id, ROWS_KEPT)
+    evicted = next.evicted
+    return next.index
+  })
+  for (const old of evicted) await $.state.set({ plugin: 'prismantis', key: 'rowMark', id: old }, null)
 }
 
-const firstDrawn = async ($: EngineInterface, id: string): Promise<number> => {
-  const ref = { plugin: 'prismantis', key: 'drawn', id } as const
-  const { value } = await $.state.get(ref)
-  if (value !== undefined) return value
-  const now = await $.clock.now()
-  $.clock.after(0, () => void $.state.set(ref, now, { ifVersion: 0 }))
-  return now
+const markStored = async ($: EngineInterface, id: string): Promise<void> => {
+  await markRow($, id, { kind: 'stored', place: await livePlace($), at: await $.clock.now() })
+}
+
+const markFooter = async ($: EngineInterface, mark: FooterMark | undefined): Promise<void> => {
+  if (mark !== undefined) await markRow($, mark.row, { kind: 'footer', endedAt: mark.at })
+}
+
+const rowMark = async ($: EngineInterface, id: string): Promise<RowMark | undefined> => (await $.state.get({ plugin: 'prismantis', key: 'rowMark', id })).value ?? undefined
+
+const rowPlace = async ($: EngineInterface, id: string): Promise<RowPlace> => {
+  const mark = await rowMark($, id)
+  return mark?.kind === 'stored' ? mark.place : 'earlier'
+}
+
+const promptTime = async ($: EngineInterface, style: Style, id: string, text: string): Promise<string | undefined> => {
+  if (style.clock === 'off') return undefined
+  const mark = await rowMark($, id)
+  const stored = mark?.kind === 'stored' ? mark.at : undefined
+  const at = stored === undefined ? undefined : sentAt(await read($, sent), text, stored)
+  return at === undefined ? undefined : clockText(at, await $.clock.now(), style.clock)
+}
+
+type FooterParts = { time?: string | undefined; answer?: string | undefined }
+
+const footerParts = async ($: EngineInterface, style: Style, id: string): Promise<FooterParts> => {
+  const kept = style.copyButtons && style.replyCopy === 'footer' ? await read($, replies) : []
+  if (style.clock === 'off' && kept.length === 0) return {}
+  const mark = await rowMark($, id)
+  if (mark?.kind !== 'footer') return {}
+  const endAt = mark.endedAt
+  const answer = kept.findLast(reply => reply.at === endAt)?.text
+  if (style.clock === 'off') return { answer }
+  return { answer, time: clockText(endAt, await $.clock.now(), style.clock) }
 }
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -600,10 +628,10 @@ const settleOrphans = async ($: EngineInterface, style: Style): Promise<void> =>
   if (open.some(o => o.run.runner !== 'background')) watchShell($, style)
 }
 
-const isStepRow = async ($: EngineInterface, style: Style, requestId: string, text: string, isSummary: boolean, continued: boolean): Promise<boolean> => {
+const isStepRow = async ($: EngineInterface, style: Style, place: RowPlace, text: string, isSummary: boolean, continued: boolean): Promise<boolean> => {
   if (!style.stepMark || continued) return false
   if (isSummary) return true
-  return isStep(await read($, turnWindows), await read($, turnSteps), await firstDrawn($, requestId), text.trim())
+  return isStep(place, await read($, turnSteps), text.trim())
 }
 
 type Typeset = Exclude<Formula, { error: true }> & { tex: string }
@@ -2327,6 +2355,12 @@ export const register: Register = (on, options) => {
   }
   const callTools = new Map<string, string>()
   const markOnly = new Map<string, boolean>()
+  let footers: FooterPair = { kind: 'idle' }
+  const pairFooter = (side: FooterSide): FooterMark | undefined => {
+    const next = paired(footers, side)
+    footers = next.pair
+    return next.mark
+  }
   const noteTool = (id: string | undefined, tool: string) => rememberBounded(callTools, id, tool)
   let firstEdit: string | undefined
   const hideResult = (tool: string): void => {
@@ -2507,7 +2541,7 @@ export const register: Register = (on, options) => {
   }
 
   on('tool.call', async ($, e, next) => {
-    if (style.stepMark && e.agentId === undefined) await moveWindow($, toolInWindow)
+    if (style.stepMark && e.agentId === undefined) await update($, turnWindow, toolSeen)
     const done = await next(e)
     pathChecks.asked = new Set(pathChecks.found)
     return done
@@ -2523,12 +2557,12 @@ export const register: Register = (on, options) => {
     if (e.agentId !== undefined) return yield* next(e)
     await findOpen($, style)
     const continues = markOnly.get(e.turnId) === true
-    const at = await $.clock.now()
-    if (continues) await update($, continuingSteps, list => withRecord(list, { turnId: e.turnId, index: e.index, at }))
+    const key = stepKey(e.turnId, e.index)
+    if (continues) await update($, openSteps, list => [...list, key])
     const step = yield* next(e)
     if (style.handoff && e.agentId === undefined) await noteHanded($, e.turnId, step.toolUses)
     const text = step.answer.trim()
-    if (continues) await endContinuingStep($, e.turnId, e.index)
+    if (continues) await update($, openSteps, list => list.filter(open => open !== key))
     if (continues && text) await noteContinued($, text)
     markOnly.set(e.turnId, nextMarkOnly(continues, step.toolUses.map(use => use.name), text, flowTools(style)))
     return step
@@ -2612,12 +2646,9 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'TurnDuration' }, async ($, e) => {
-    const at = style.clock === 'off' ? undefined : endedAt(await read($, turnEnds), e.props.durationMs, await firstDrawn($, e.requestId))
-    const time = at === undefined ? undefined : clockText(at, await $.clock.now(), style.clock)
+    const { time, answer } = await footerParts($, style, e.requestId)
     const el = $.ui.resolve(e)
     const footer = renderTurnDuration(el, style, e.props.word, e.props.durationMs, time)
-    const kept = style.copyButtons && style.replyCopy === 'footer' ? await read($, replies) : []
-    const answer = kept.length ? turnOf(kept, e.props.durationMs, await firstDrawn($, e.requestId))?.text : undefined
     if (!answer) return footer
     const copy = async (press: { surface: RenderSurface }) => {
       const result = await $.ui.copy({ text: answer, surface: press.surface })
@@ -2627,8 +2658,19 @@ export const register: Register = (on, options) => {
     return <el.Box flexDirection="row" columnGap={2}>{footer}{iconButton(el, style, button, 'turn.copy')}</el.Box>
   })
 
+  on('session.append', async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
+    if (e.message.type === 'system' && e.message.name === TURN_FOOTER) await markFooter($, pairFooter({ kind: 'row', row: e.uuid }))
+    if (drawsAsMessage(e.door, e.message)) await markStored($, e.uuid)
+    return next(e)
+  })
+
   on('turn.start', async ($, e, next) => {
-    if (style.stepMark && e.agentId === undefined) await moveWindow($, (windows, at) => openWindow(windows, e.turnId, at))
+    if (e.agentId === undefined) {
+      footers = { kind: 'idle' }
+      await update($, openSteps, () => [])
+      if (style.stepMark) await update($, turnWindow, () => ({ turnId: e.turnId, hasTool: false }))
+    }
     await openTurnMarks($, style, e)
     const started = await next(e)
     if (e.agentId === undefined) await findOpen($, style)
@@ -2639,11 +2681,11 @@ export const register: Register = (on, options) => {
     const keep = style.copyButtons && style.replyCopy === 'footer' && e.answer !== ''
     if (e.agentId === undefined && (style.clock !== 'off' || keep)) {
       const at = await $.clock.now()
-      if (style.clock !== 'off') await update($, turnEnds, list => withRecord(list, { durationMs: e.durationMs, at }))
       if (keep) await update($, replies, list => withReply(list, { durationMs: e.durationMs, at, text: e.answer }))
+      await markFooter($, pairFooter({ kind: 'ended', at }))
     }
     const done = await next(e)
-    if (style.stepMark && e.agentId === undefined) await moveWindow($, (windows, at) => closeWindow(windows, e.turnId, at))
+    if (style.stepMark && e.agentId === undefined) await update($, turnWindow, window => windowClosed(window, e.turnId))
     await settleTurn($, style, markOnly, e)
     await checkHandedOver($, style, e)
     return done
@@ -2771,8 +2813,7 @@ export const register: Register = (on, options) => {
     const aside = await talkAside($, agentColors, talk, { tools: callTools, el: $.ui.resolve(e), style: fit(e.viewport), message: e.props, columns: e.viewport?.columns, key: e.requestId })
     if (aside) return aside
     if (!own) return next(e)
-    const at = style.clock === 'off' ? undefined : sentAt(await read($, sent), e.props.text, await firstDrawn($, e.requestId))
-    const time = at === undefined ? undefined : clockText(at, await $.clock.now(), style.clock)
+    const time = await promptTime($, style, e.requestId, e.props.text)
     if (style.promptStyle === 'off') {
       const stamp = time === undefined ? '' : `[${time}] `
       const whole = `${stamp}${e.props.text}`
@@ -2818,8 +2859,9 @@ export const register: Register = (on, options) => {
     const reply = !fromFooter && (blocks.length > 1 || hasRtl(e.props.text)) ? e.props.text : undefined
     const corner = reply !== undefined && markerRoom(surfaceStyle) > 0
     const isSummary = e.props.isSummary === true
-    const continued = await continuesCard($, e.props.text, e.requestId)
-    const isStepped = await isStepRow($, style, e.requestId, e.props.text, isSummary, continued)
+    const place = await rowPlace($, e.requestId)
+    const continued = await continuesCard($, e.props.text, place)
+    const isStepped = await isStepRow($, style, place, e.props.text, isSummary, continued)
     const drawn: Style = { ...surfaceStyle, ...(narration ? { narration } : {}), ...(isStepped && isSummary ? { dimProse: true } : {}) }
     const notes = { id: e.requestId, press: reach.marks, wholeReply: blocks, runs: await read($, handoffRuns), shell: await readShell($) }
     const tail = rest === null || rest.length === 0 ? null : await drawRest($, el, latex, probes, drawn, e.surface, { blocks: rest, columns, reply, open, notes })

@@ -4,7 +4,11 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { HANDOFF_TOOL } from '../hooks/handoff'
 import { ANSWER_TOOL } from '../hooks/open-items'
+import { PIN_LABEL } from '../hooks/pins'
 import { markFlow, withFlow } from '../hooks/turns'
+import { labelled } from './buttons'
+import { recordCopies } from './clipboard-env'
+import { footerRow, promptRow, stored, toolResultRow, toolUseRow } from './rows'
 
 const card = { entries: [{ kind: 'claude', where: 'here', command: '/reload-plugins', purpose: 'Loads the new build' }] }
 const prompt = (text: string): SessionMessage => ({ role: 'user', text, toolUses: [] })
@@ -52,15 +56,16 @@ test('text after a step that also ran another tool is a real step, not a continu
   expect(flow.continued).toEqual({})
 })
 
-const start = async ($: Engine, on: On, messages: SessionMessage[]) => {
-  mock.clock(on, { now: new Date(2026, 11, 2, 9, 30).getTime() })
+const start = async ($: Engine, on: On, messages: SessionMessage[], surface: 'terminal' | 'desktop' = 'terminal') => {
+  const clock = mock.clock(on, { now: new Date(2026, 11, 2, 9, 30).getTime() })
   on('session.messages', () => ({ value: messages }))
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('turn.complete', async (_$, e) => ({ text: e.answer }))
   on('tool.call', () => ({ result: 'ok' }))
   mock.env(on, {})
   on('session.start', () => ({ cwd: '/tmp' }))
-  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  await $.session.start({ cwd: '/tmp', surface, isInteractive: true })
+  return clock
 }
 
 const message = (text: string) => ({
@@ -109,6 +114,128 @@ test('live, the answer of the step after a hand-off step continues the reply as 
   expect(await after.find(rule)).toBeUndefined()
   await after.unmount()
 })
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`on ${surface}, a reply of an earlier turn keeps its icon and pin button while a later turn's text continues an answer mark, and after`, { options: { replyIcon: '●' } }, async ($, on) => {
+    let enter = () => {}
+    let open = () => {}
+    const entered = new Promise<void>(resolve => (enter = resolve))
+    const gate = new Promise<void>(resolve => (open = resolve))
+    const steps: Record<string, { answer: string; toolUses: TurnStepToolUse[] }[]> = {
+      t1: [{ answer: 'ok', toolUses: [] }],
+      t2: [{ answer: '', toolUses: [{ name: ANSWER_TOOL, input: { question: 'is grass green?', summary: 'yes' } }] }, { answer: 'Yes.', toolUses: [] }],
+    }
+    on('turn.step', async function* (_$, e) {
+      if (e.turnId === 't2' && e.index === 1) {
+        enter()
+        await gate
+      }
+      return { turnId: e.turnId, index: e.index, ...steps[e.turnId]![e.index]!, stopReason: 'end_turn' as const, usage: null }
+    })
+    const clock = await start($, on, [], surface)
+    await $.turn.start({ text: 'say ok', turnId: 't1' })
+    await step($, 't1', 0)
+    await stored($, 'ok', 'ok')
+    const ok = await $.ui.mount({ ...message('ok'), requestId: 'ok', surface })
+    await clock.settle()
+    expect(await ok.find(icon)).toBeTruthy()
+    expect(await labelled(ok, PIN_LABEL)).toBeTruthy()
+    await clock.advance(60_000)
+    await $.turn.start({ text: 'is grass green??', turnId: 't2' })
+    await step($, 't2', 0)
+    await clock.advance(1_000)
+    const streaming = step($, 't2', 1)
+    await entered
+    await stored($, 'yes', 'Yes.')
+    const yes = await $.ui.mount({ ...message('Yes.'), requestId: 'yes', surface })
+    await clock.settle()
+    expect(await ok.find(icon)).toBeTruthy()
+    expect(await labelled(ok, PIN_LABEL)).toBeTruthy()
+    expect(await yes.find(icon)).toBeUndefined()
+    open()
+    await streaming
+    await clock.advance(1_000)
+    expect(await ok.find(icon)).toBeTruthy()
+    expect(await labelled(ok, PIN_LABEL)).toBeTruthy()
+    expect(await yes.find(icon)).toBeUndefined()
+    await ok.unmount()
+    await yes.unmount()
+    await $.session.start({ cwd: '/tmp', surface, isInteractive: true })
+    const again = await $.ui.mount({ ...message('ok'), requestId: 'ok', surface })
+    expect(await again.find(icon)).toBeTruthy()
+    expect(await labelled(again, PIN_LABEL)).toBeTruthy()
+    await again.unmount()
+  })
+
+  test(`on ${surface}, a prompt sent twice and two turns of one length keep their own times and copy targets, the footer row stored before or after its turn ends, drawn first after both and again after the session starts over`, { options: { clock: '24h', replyCopy: 'footer' } }, async ($, on) => {
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    const copies = recordCopies(on)
+    const clock = await start($, on, [], surface)
+    for (const n of [1, 2]) {
+      await $.prompt.submit({ text: 'continue', wait: false, origin: { kind: 'composer' } })
+      await $.turn.start({ text: 'continue', turnId: `t${n}` })
+      await promptRow($, `p${n}`, 'continue')
+      await clock.advance(1_000)
+      if (n === 1) await footerRow($, `f${n}`)
+      await $.turn.complete({ answer: `reply ${n}`, durationMs: 1_000, isAborted: false, turnId: `t${n}`, reason: 'answer' })
+      if (n === 2) await footerRow($, `f${n}`)
+      await clock.advance(60_000)
+    }
+    for (const startOver of [false, true]) {
+      if (startOver) await $.session.start({ cwd: '/tmp', surface, isInteractive: true })
+      const first = await $.ui.mount({ plugin: 'prismantis', component: 'UserMessage' as const, requestId: 'p1', props: { text: 'continue', origin: { kind: 'composer' } as never, isExpanded: true }, viewport: { columns: 80, rows: 10 }, surface })
+      expect(await first.find({ type: 'Text', text: /^09:30 $/ })).toBeTruthy()
+      await first.unmount()
+      const footer = await $.ui.mount({ plugin: 'prismantis', component: 'TurnDuration' as const, requestId: 'f1', props: { word: 'Baked', durationMs: 1_000 }, surface })
+      expect(await footer.find({ type: 'Text', text: /^09:30$/ })).toBeTruthy()
+      expect(await footer.find({ type: 'Text', text: /^09:31$/ })).toBeUndefined()
+      await footer.press({ key: 'turn.copy' })
+      expect(copies.at(-1)).toBe('reply 1')
+      await footer.unmount()
+      const later = await $.ui.mount({ plugin: 'prismantis', component: 'TurnDuration' as const, requestId: 'f2', props: { word: 'Baked', durationMs: 1_000 }, surface })
+      expect(await later.find({ type: 'Text', text: /^09:31$/ })).toBeTruthy()
+      await later.press({ key: 'turn.copy' })
+      expect(copies.at(-1)).toBe('reply 2')
+      await later.unmount()
+    }
+  })
+
+  test(`on ${surface}, drawing a reply writes no state, now or from a timer it set, since Claude Code refuses a write made while a reply draws`, { options: { replyIcon: '●', stepMark: true } }, async ($, on) => {
+    const written: string[] = []
+    on('state.set', { plugin: 'prismantis' }, (_$, e, next) => {
+      written.push(e.key)
+      return next(e)
+    })
+    const clock = await start($, on, [], surface)
+    await clock.advance(1_000)
+    const before = written.length
+    const ok = await $.ui.mount({ ...message('ok'), requestId: 'ok', surface })
+    await clock.advance(1_000)
+    expect(await ok.find(icon)).toBeTruthy()
+    expect(written.slice(before)).toEqual([])
+    await ok.unmount()
+  })
+
+  test(`on ${surface}, a prompt's time and a reply's place outlast more tool calls than the marks' bound holds`, { timeoutMs: 60_000, options: { clock: '24h', stepMark: true } }, async ($, on) => {
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($, on, [], surface)
+    await $.prompt.submit({ text: 'look', wait: false, origin: { kind: 'composer' } })
+    await $.turn.start({ text: 'look', turnId: 't1' })
+    await promptRow($, 'p1', 'look')
+    await $.tool.call({ tool: 'Read', file_path: '/tmp/a.ts' })
+    await stored($, 'r1', 'Found it.')
+    for (let n = 0; n < 1_100; n++) {
+      await toolUseRow($, `u${n}`)
+      await toolResultRow($, `t${n}`)
+    }
+    const prompt = await $.ui.mount({ plugin: 'prismantis', component: 'UserMessage' as const, requestId: 'p1', props: { text: 'look', origin: { kind: 'composer' } as never, isExpanded: true }, viewport: { columns: 80, rows: 10 }, surface })
+    expect(await prompt.find({ type: 'Text', text: /^09:30 $/ })).toBeTruthy()
+    await prompt.unmount()
+    const reply = await $.ui.mount({ ...message('Found it.'), requestId: 'r1', surface })
+    expect(await reply.find(rule)).toBeTruthy()
+    await reply.unmount()
+  })
+}
 
 const toolRow = (columns: number) => ({
   plugin: 'prismantis',
@@ -191,7 +318,7 @@ test('a call refused for a place nothing opened draws as Claude Code\'s row', as
   await row.unmount()
 })
 
-test('live, text written in the step after a hand-off step draws without reply icon and rule from its first draw', { options: { stepMark: true, replyIcon: '●' } }, async ($, on) => {
+test('live, text stored in the step after a hand-off step draws without reply icon and rule from its first draw', { options: { stepMark: true, replyIcon: '●' } }, async ($, on) => {
   let enter = () => {}
   let open = () => {}
   const entered = new Promise<void>(resolve => (enter = resolve))
@@ -212,7 +339,8 @@ test('live, text written in the step after a hand-off step draws without reply i
   await step($, 't1', 0)
   const streaming = step($, 't1', 1)
   await entered
-  const after = await $.ui.mount(message(AFTER))
+  await stored($, 'after', AFTER)
+  const after = await $.ui.mount({ ...message(AFTER), requestId: 'after' })
   expect(await after.find(icon)).toBeUndefined()
   expect(await after.find(rule)).toBeUndefined()
   open()
