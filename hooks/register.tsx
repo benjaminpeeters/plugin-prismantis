@@ -19,8 +19,8 @@ import type { OwnCommand } from './own-run'
 import { DRAFT_IN_BOX, FILLS_KEPT, filledMark, isOwnCommand, ownCommands, pendingFill } from './own-run'
 import type { Handoff, HandoffCard } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
-import type { HandedOver } from './handoff-check'
-import { handedCommands, handoffReminder, scanReply, unhanded, withHanded } from './handoff-check'
+import type { HandedOver, Reminder } from './handoff-check'
+import { handedCommands, handoffReminder, reminderOf, reminderTopic, scanReply, unhanded, withHanded } from './handoff-check'
 import type { BackgroundShellRun, MarkedFace, ShellAction, ShellButton, ShellTools } from './runs'
 import { RUN_CLOSE_TEXT, drawLiveRun, heldText, heldTool, liveChrome, liveRunLines, moveButtons, moveFace } from './runs'
 import type { Afterwards, Launcher, PanePlan, TerminalRunner } from './shell'
@@ -1574,12 +1574,12 @@ const openTurnMarks = async ($: EngineInterface, style: Style, turn: { turnId: s
   await update($, reminderTurns, ids => [...ids, turn.turnId])
 }
 
-const sendReminder = async ($: EngineInterface, names: readonly string[]): Promise<void> => {
-  const text = handoffReminder(names)
+const sendReminder = async ($: EngineInterface, reminder: Reminder): Promise<void> => {
+  const text = handoffReminder(reminder)
   await update($, reminderPending, pending => [...pending, text])
   const failed = async (reason: string) => {
     await update($, reminderPending, pending => withoutOne(pending, text))
-    $.ui.toast(`prismantis: could not remind Claude to hand over ${names.map(name => `/${name}`).join(', ')}: ${reason}`)
+    $.ui.toast(`prismantis: could not remind Claude to ${reminderTopic(reminder)}: ${reason}`)
   }
   void $.prompt.submit({ text }).then(
     result => (result.drop === undefined ? undefined : failed(result.drop)),
@@ -1600,9 +1600,9 @@ const checkHandedOver = async ($: EngineInterface, style: Style, turn: EndedTurn
   const { handed, reminded } = await takeTurnMarks($, turn.turnId)
   if (reminded || turn.reason !== 'answer') return
   const reply = scanReply(turn.answer)
-  if (!reply.named.length) return
-  const missed = unhanded(reply.named, await $.command.list(), [...handed, ...reply.handed])
-  if (missed.length) await sendReminder($, missed)
+  const missed = reply.named.length ? unhanded(reply.named, await $.command.list(), [...handed, ...reply.handed]) : []
+  const reminder = reminderOf(missed, reply.problems)
+  if (reminder) await sendReminder($, reminder)
 }
 
 const settleTurn = async ($: EngineInterface, style: Style, markOnly: Map<string, boolean>, turn: { turnId: string; agentId?: string | undefined }): Promise<void> => {

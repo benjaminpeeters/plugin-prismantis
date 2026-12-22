@@ -59,6 +59,22 @@ test('every malformed entry is a problem, never dropped silently', () => {
   expect(parseHandoff([])).toEqual({ ok: false, problems: ['no CLAUDE: or CMD: entry'] })
 })
 
+test('a CLAUDE: entry that is not one line starting with / is a problem of the block, naming the fix', () => {
+  expect(parseHandoff(['CLAUDE: ! xdg-open /home/me/papers/a-long-name.pdf', '  # opens the paper'])).toEqual({
+    ok: false,
+    problems: ['CLAUDE: ! xdg-open /home/me/papers/a-long-name.pdf is a shell command, not a Claude Code input: drop the ! and put it in a CMD: entry (or the handoff tool with kind terminal)'],
+  })
+  expect(parseHandoff(['CLAUDE: reload the plugins', '  # loads them'])).toEqual({
+    ok: false,
+    problems: ['CLAUDE: reload the plugins is not a Claude Code input: it must start with / (a shell command is keyed CMD:)'],
+  })
+  expect(parseHandoff(['CLAUDE: |', '    /compact', '    /config', '  # two inputs'])).toEqual({
+    ok: false,
+    problems: ['CLAUDE: /compact is more than one line: a Claude Code input is one line starting with /'],
+  })
+  expect(parseHandoff(['CLAUDE:', '  # nothing'])).toEqual({ ok: false, problems: ['CLAUDE: has no command'] })
+})
+
 test('a terminal command that opens with an absolute path is not a slash command', () => {
   expect(parseHandoff(['CMD: /usr/bin/env python3 x.py', '  # runs x']).ok).toBe(true)
   expect(parseHandoff(['CMD: /opt/x/install.sh', '  # installs x']).ok).toBe(true)
@@ -309,7 +325,14 @@ test('the handoff tool names every problem of its input, never drops an entry si
       'entries[3].where "other" does not say which place: give its name, such as "Session #2", or "here" for this session',
     ],
   })
-  expect(read({ entries: [{ ...RELOAD, command: '/a\n/b' }] })).toEqual({ ok: false, problems: ['entries[0].command is more than one line: a Claude Code input is one line'] })
+  expect(read({ entries: [{ ...RELOAD, command: '/a\n/b' }] })).toEqual({ ok: false, problems: ['entries[0].command /a is more than one line: a Claude Code input is one line starting with /'] })
+})
+
+test('the handoff tool refuses a ! shell command of kind claude, naming kind terminal', () => {
+  expect(read({ entries: [{ ...RELOAD, command: '! xdg-open /tmp/x.pdf' }] })).toEqual({
+    ok: false,
+    problems: ['entries[0].command ! xdg-open /tmp/x.pdf is a shell command, not a Claude Code input: drop the ! and give it kind terminal'],
+  })
 })
 
 test('kind decides which command an entry takes', () => {

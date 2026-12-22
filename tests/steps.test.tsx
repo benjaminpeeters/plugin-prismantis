@@ -48,7 +48,9 @@ test('a terminal command is refused in this session: it runs in a named terminal
 
 test('a Claude Code input is refused in a terminal place, and must be one line starting with /', () => {
   expect(problemsOf(withStep(2, { kind: 'claude', text: '/prismantis runtest v1 card', where: 'Shell #2' }))).toMatch(/Claude Code input in Shell #2, a terminal/)
-  expect(problemsOf(withStep(2, { kind: 'claude', text: 'run the test', where: 'Session #2' }))).toMatch(/is not a Claude Code input .*use kind type for a prompt/)
+  expect(problemsOf(withStep(2, { kind: 'claude', text: 'run the test', where: 'Session #2' }))).toBe('steps[2].text run the test is not a Claude Code input: it must start with / (use kind type for a prompt, terminal for a shell)')
+  expect(problemsOf(withStep(2, { kind: 'claude', text: '! ls ~/x', where: 'Session #2' }))).toBe('steps[2].text ! ls ~/x is a shell command, not a Claude Code input: drop the ! and give it kind terminal')
+  expect(problemsOf(withStep(2, { kind: 'claude', text: '/a\n/b', where: 'Session #2' }))).toBe('steps[2].text /a is more than one line: a Claude Code input is one line starting with /')
 })
 
 test('every step says where it happens, a tell step included, and a tell step is answered here', () => {

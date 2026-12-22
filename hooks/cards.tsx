@@ -42,6 +42,15 @@ export const SLASH = new RegExp(`^${SLASH_NAME}(?:\\s+([\\s\\S]*))?$`)
 
 const SLASH_HEAD = new RegExp(`^(${SLASH_NAME})(.*)$`)
 
+export type InputFix = { bangFix: string; notSlashHint: string }
+
+export const claudeInputProblems = (text: string, fix: InputFix): string[] => {
+  const first = text.split('\n')[0]
+  if (text.includes('\n')) return [`${first} is more than one line: a Claude Code input is one line starting with /`]
+  if (text.startsWith('!')) return [`${text} is a shell command, not a Claude Code input: drop the ! and ${fix.bangFix}`]
+  return SLASH.test(text) ? [] : [`${text} is not a Claude Code input: it must start with / (${fix.notSlashHint})`]
+}
+
 export const cardGlyph = (glyph: string): string => ` ${glyph} `
 
 export const runnable = (e: CardEntry): SlashCommand | undefined => {

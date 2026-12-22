@@ -1,8 +1,8 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { Verdict } from '../types'
-import type { CardEntry, CardTools, Line, Painted } from './cards'
-import { BADGE, FRAME, GAPS, accentOf, badgeWidthOf, cardGlyph, drawEntry, drawFramed, drawPlace, entryFrame, isOpenEntry, kindInk, paintPlaces, placeLabel, textRoom } from './cards'
+import type { CardEntry, CardTools, InputFix, Line, Painted } from './cards'
+import { BADGE, FRAME, GAPS, accentOf, badgeWidthOf, cardGlyph, claudeInputProblems, drawEntry, drawFramed, drawPlace, entryFrame, isOpenEntry, kindInk, paintPlaces, placeLabel, textRoom } from './cards'
 import type { CardKind, Opened, Opening, Places, TerminalWhere, Where } from './places'
 import { CARD_KINDS, HERE, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf, withEntry } from './places'
 import { inkOn, softBand, tap, width } from './render'
@@ -84,10 +84,11 @@ const answersOf = (at: string, kind: CardKind | undefined, raw: unknown): { answ
   return problems.length ? { problems } : { answers: raw.map(answer => String(answer).trim()), problems: [] }
 }
 
+const STEP_FIX: InputFix = { bangFix: 'give it kind terminal', notSlashHint: 'use kind type for a prompt, terminal for a shell' }
+
 const textProblems = (at: string, kind: CardKind | undefined, text: string | undefined): string[] => {
   if (text === undefined) return [`${at}.text is missing or empty`]
-  if (kind !== 'claude' || (text.startsWith('/') && !text.includes('\n'))) return []
-  return [`${at}.text ${text.split('\n')[0]} is not a Claude Code input (one line starting with /): use kind type for a prompt, terminal for a shell`]
+  return kind === 'claude' ? claudeInputProblems(text, STEP_FIX).map(problem => `${at}.text ${problem}`) : []
 }
 
 const fieldProblems = (at: string, raw: Record<string, unknown>, kind: CardKind | undefined): string[] => [

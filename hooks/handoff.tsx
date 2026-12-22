@@ -1,8 +1,8 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { Block } from './markdown'
-import type { CardEntry, CardTools, Line } from './cards'
-import { FRAME, GAPS, SLASH, badgeWidthOf, cardFrame, copyAllMark, drawEntry, drawFramed, entryWidth, paintPlaces, pinWidth, textRoom } from './cards'
+import type { CardEntry, CardTools, InputFix, Line } from './cards'
+import { FRAME, GAPS, SLASH, badgeWidthOf, cardFrame, claudeInputProblems, copyAllMark, drawEntry, drawFramed, entryWidth, paintPlaces, pinWidth, textRoom } from './cards'
 import type { Opened, Opening, Places, TerminalWhere, Where } from './places'
 import { ANY_TERMINAL, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf } from './places'
 import type { CopyButton, DrawnBlock } from './render'
@@ -41,11 +41,14 @@ export const isHandoffLang = (lang: string): boolean => lang.toLowerCase() === '
 
 const isExpect = (note: string): boolean => /^expect:/i.test(note)
 
+const BLOCK_FIX: InputFix = { bangFix: 'put it in a CMD: entry (or the handoff tool with kind terminal)', notSlashHint: 'a shell command is keyed CMD:' }
+
 const entryProblems = (e: BlockEntry & { block: boolean }): string[] => {
   const name = e.command.split('\n')[0] || `${e.key}: |`
   const problems: string[] = []
   if (!e.command) problems.push(e.block ? `${e.key}: | has no command lines indented 4 spaces` : `${e.key}: has no command`)
   if (e.key === 'CMD' && SLASH.test(e.command)) problems.push(`CMD: ${name} is a slash command: key it CLAUDE:`)
+  if (e.key === 'CLAUDE' && e.command) problems.push(...claudeInputProblems(e.command, BLOCK_FIX).map(problem => `CLAUDE: ${problem}`))
   if (!e.notes.length) problems.push(`${name} has no # explanation`)
   return problems
 }
@@ -146,14 +149,15 @@ const isKind = oneOf(KIND_NAMES)
 const enumProblems = (at: string, name: string, value: string | undefined, list: readonly string[]): string[] =>
   value === undefined || list.includes(value) ? [] : [`${at}.${name} ${value} is not one of ${list.join(', ')}`]
 
+const TOOL_FIX: InputFix = { bangFix: 'give it kind terminal', notSlashHint: 'a shell command takes kind terminal' }
+
 const commandProblems = (at: string, kind: EntryKind | undefined, command: string | undefined): string[] => {
   if (command === undefined) return []
   switch (kind) {
     case 'terminal':
       return SLASH.test(command.trim()) ? [`${at}.command ${command.trim()} is a Claude Code input: give it kind claude`] : []
     case 'claude':
-      if (command.includes('\n')) return [`${at}.command is more than one line: a Claude Code input is one line`]
-      return SLASH.test(command) ? [] : [`${at}.command ${command} is not a Claude Code input: it must start with / (a shell command takes kind terminal)`]
+      return claudeInputProblems(command, TOOL_FIX).map(problem => `${at}.command ${problem}`)
     case undefined:
       return []
   }
@@ -214,13 +218,14 @@ const isHandoff = (block: Block): block is Extract<Block, { kind: 'code' }> =>
 
 export const isHandoffCard = (block: Block): boolean => isHandoff(block)
 
+export const mergedHandoff = (blocks: readonly (readonly string[])[]): string[] => blocks.flatMap((lines, i) => (i ? ['', ...lines] : [...lines]))
+
 // Every finished ```handoff block of a reply becomes one, after the last other block, so the
 // person finds what to run in one place, at the end, whatever the order Claude wrote it in.
 export const handoffLast = (blocks: Block[]): Block[] => {
   const found = blocks.filter(isHandoff)
   if (!found.length || (found.length === 1 && blocks[blocks.length - 1] === found[0])) return blocks
-  const lines = found.flatMap((block, i) => (i ? ['', ...block.lines] : block.lines))
-  const merged: Block = { kind: 'code', lang: found[0]!.lang, lines, raw: found.map(block => block.raw).join('\n\n') }
+  const merged: Block = { kind: 'code', lang: found[0]!.lang, lines: mergedHandoff(found.map(block => block.lines)), raw: found.map(block => block.raw).join('\n\n') }
   return [...blocks.filter(block => !isHandoff(block)), merged]
 }
 
