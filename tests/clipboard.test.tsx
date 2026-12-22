@@ -1,7 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { LINUX_TABLE_COPY, MAC_TABLE_COPY, WIN_TABLE_COPY } from '../hooks/clipboard'
-import { clipboardEnv, recordCopies, recordToasts, runResult, startSession } from './clipboard-env'
+import { clipboardEnv, recordCopies, recordToasts, runResult } from './clipboard-env'
+import { startSession } from './session'
 import { blockButtons } from './buttons'
 
 const source = '| Name | Value |\n|--|--:|\n| **שלום** | `$(ignored)` |'

@@ -5,6 +5,7 @@ import { keepFormulas, padFor, ratexColor } from '../hooks/latex'
 import { parse, texText } from '../hooks/markdown'
 import { PRESETS } from '../hooks/presets'
 import { blockButtons } from './buttons'
+import { recordWrites, sessionStandIns, sessionStarts, startSession } from './session'
 
 const PNG_160x80 = 'iVBORw0KGgoAAAANSUhEUgAAAKAAAABQAQAAAAC2JkOZAAAAFklEQVR42mNgGAWjYBSMglEwCgYeAAAGkAAB8Q2GVgAAAABJRU5ErkJggg=='
 const PNG_800x400 = 'iVBORw0KGgoAAAANSUhEUgAAAyAAAAGQAQAAAAB+XjmZAAAAPklEQVR42u3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4NndAAAYtfwy0AAAAASUVORK5CYII='
@@ -94,6 +95,7 @@ test('display math draws as an image that keeps the formula aspect', async ($, o
   const clock = mock.clock(on)
   const runs = ratex(on)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply(REPLY))
   await clock.settle()
 
@@ -111,9 +113,30 @@ test('display math still draws as an image when file links are on', async ($, on
   const clock = mock.clock(on)
   ratex(on)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply(REPLY))
   await clock.settle()
 
+  expect((await ui.find({ type: 'Image' }))?.props.alt).toBe('\\int_0^1 x^2\\,dx')
+  await ui.unmount()
+})
+
+test('drawing a formula writes no state and runs no renderer before the session starts; then it typesets and its result is written', async ($, on) => {
+  mock.env(on, KITTY)
+  const clock = mock.clock(on)
+  const runs = ratex(on)
+  const written = recordWrites(on)
+  sessionStandIns(on, { messages: true })
+
+  const ui = await $.ui.mount(reply(REPLY))
+  await clock.advance(1_000)
+  expect(written).toEqual([])
+  expect(runs).toEqual([])
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  await sessionStarts($)
+  await clock.settle()
+
+  expect(written).toContain('formulas')
   expect((await ui.find({ type: 'Image' }))?.props.alt).toBe('\\int_0^1 x^2\\,dx')
   await ui.unmount()
 })
@@ -123,6 +146,7 @@ test('a math fence draws as an image too', async ($, on) => {
   const clock = mock.clock(on)
   ratex(on)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply('```math\na^2 + b^2 = c^2\n```'))
   await clock.settle()
 
@@ -208,6 +232,7 @@ test('after the renderer fails once, later formulas stay text and it is not run 
   })
   on('fs.read', () => ({ value: { base64: PNG_160x80 } }))
 
+  await startSession($, on, { messages: true })
   const first = await $.ui.mount(reply(REPLY))
   await clock.settle()
   const afterFailure = runs
@@ -238,6 +263,7 @@ test('after a later run fails, formulas already drawn stay drawn and new ones st
   })
   on('fs.read', () => ({ value: { base64: PNG_160x80 } }))
 
+  await startSession($, on, { messages: true })
   const drawn = await $.ui.mount(reply(REPLY))
   await clock.settle()
   const later = await $.ui.mount(reply('$$a^2 + b^2 = c^2$$'))
@@ -261,6 +287,7 @@ test('a reply draws its formula as text at once and as an image when the rendere
   const held = new Promise<void>(resolve => (release = resolve))
   ratex(on, ok, PNG_160x80, held)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply(REPLY))
 
   expect(await ui.find({ type: 'Image' })).toBeUndefined()
@@ -305,6 +332,7 @@ for (const [name, env] of [['a background session', { TMPDIR: '/tmp/', CLAUDE_CO
     const clock = mock.clock(on)
     const runs = ratex(on)
 
+    await startSession($, on, { messages: true })
     const ui = await $.ui.mount(reply(REPLY))
     await clock.settle()
 
@@ -319,6 +347,7 @@ test('the renderer runs as ratex-render in one folder named for the session plus
   const clock = mock.clock(on)
   const runs = ratex(on)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply(REPLY))
   await clock.settle()
 
@@ -335,6 +364,7 @@ test('formulas render at font 80 and density 1, so the renderer padding takes li
   const clock = mock.clock(on)
   const runs = ratex(on)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply(REPLY))
   await clock.settle()
 
@@ -362,6 +392,7 @@ test('a formula between whole rows renders again with padding and draws at whole
   const clock = mock.clock(on)
   const runs = ratex(on, ok, unpaddedFirst)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply(REPLY))
   await clock.settle()
 
@@ -379,6 +410,7 @@ test('a padded formula too wide for the terminal draws the unpadded picture inst
   const clock = mock.clock(on)
   ratex(on, ok, unpaddedFirst)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply(REPLY, 24))
   await clock.settle()
 
@@ -391,6 +423,7 @@ test('a formula draws at its natural height and keeps its shape', async ($, on) 
   const clock = mock.clock(on)
   const runs = ratex(on, ok, PNG_800x400)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply(REPLY))
   await clock.settle()
 
@@ -407,6 +440,7 @@ test('two formulas that both need padding each draw their own picture', async ($
   const picture = (run: Run) => (run.formulas.includes('b') ? PNG_1120x280 : unpaddedFirst(run))
   const runs = ratex(on, ok, picture)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply('$$a$$\n\n$$b$$'))
   await clock.settle()
 
@@ -423,6 +457,7 @@ test('a multi-line formula reaches the renderer as one line without its % commen
   const clock = mock.clock(on)
   const runs = ratex(on)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply('$$\na + b % the sum\n= c \\% d\n$$'))
   await clock.settle()
 
@@ -435,6 +470,7 @@ test('a formula renders once however often the reply redraws', async ($, on) => 
   const clock = mock.clock(on)
   const runs = ratex(on)
 
+  await startSession($, on, { messages: true })
   for (let i = 0; i < 3; i++) {
     const ui = await $.ui.mount(reply(REPLY))
     await clock.settle()
@@ -450,6 +486,7 @@ test('an unclosed math fence does not run the renderer while it streams, and doe
   const runs = ratex(on)
   const rendered = () => runs.filter(r => r.formulas.includes('a^2 + b^2')).length
 
+  await startSession($, on, { messages: true })
   const streaming = await $.ui.mount(reply('```math\na^2 + b^2'))
   await clock.settle()
   const whileStreaming = rendered()
@@ -480,6 +517,7 @@ test('a formula wider than the terminal shrinks to fit', async ($, on) => {
   const clock = mock.clock(on)
   ratex(on, ok, PNG_1120x280)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply(REPLY, 20))
   await clock.settle()
 
@@ -517,6 +555,7 @@ test("a typeset formula gets the usual copy button, and it copies the formula's 
   ratex(on)
   const copied = stubClipboard(on)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply(REPLY))
   await clock.settle()
   const buttons = (await blockButtons(ui)).filter(b => b.props.label === '⧉ copy')
@@ -533,6 +572,7 @@ test('with copy buttons off, a typeset formula has no copy button', { options: {
   const clock = mock.clock(on)
   ratex(on)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply(REPLY))
   await clock.settle()
 
@@ -546,6 +586,7 @@ test('back-to-back formulas stack one per line instead of sharing a row', async 
   const clock = mock.clock(on)
   ratex(on)
 
+  await startSession($, on, { messages: true })
   const ui = await $.ui.mount(reply('$$a^2 + b^2 = c^2$$\n\n$$e^{i\\pi} + 1 = 0$$'))
   await clock.settle()
 
@@ -560,6 +601,7 @@ for (const [color, hex] of [['ansi256(114)', '#87d787'], ['cyanBright', '#00ffff
     const clock = mock.clock(on)
     const runs = ratex(on)
 
+    await startSession($, on, { messages: true })
     const ui = await $.ui.mount(reply(REPLY))
     await clock.settle()
 
@@ -590,6 +632,7 @@ test('a reply that streams in more formulas than the store keeps renders each fo
   const texs = Array.from({ length: 60 }, (_, i) => `x_{${i}}`)
   const replyOf = (count: number) => reply(texs.slice(0, count).map(tex => `$$${tex}$$`).join('\n\n'))
 
+  await startSession($, on, { messages: true })
   const half = await $.ui.mount(replyOf(30))
   await clock.settle()
   await half.unmount()
@@ -606,6 +649,7 @@ test('replies drawn together, as on resume, typeset their formulas in one render
   const clock = mock.clock(on)
   const runs = ratex(on)
 
+  await startSession($, on, { messages: true })
   const uis = await Promise.all(['a^2', 'b^2', 'c^2'].map(tex => $.ui.mount(reply(`$$${tex}$$`))))
   await clock.settle()
 
@@ -636,6 +680,7 @@ test('after /prismantis random, new formulas take the new theme color', { option
   on('config.set', (_, e) => ({ value: e.value }))
   const clock = mock.clock(on)
   const runs = ratex(on)
+  await startSession($, on, { messages: true })
   const first = await $.ui.mount(reply(REPLY))
   await clock.settle()
   await first.unmount()
@@ -653,6 +698,7 @@ test('a theme switch while a formula typesets redraws it in the new color', { op
   const clock = mock.clock(on)
   let gate: Promise<void> = Promise.resolve()
   const runs = ratex(on, ok, PNG_160x80, { then: (done: () => void) => gate.then(done) } as Promise<void>)
+  await startSession($, on, { messages: true })
   const warm = await $.ui.mount(reply(REPLY))
   await clock.settle()
   await warm.unmount()

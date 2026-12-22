@@ -11,8 +11,10 @@ import { ISSUE_HINT, SETUP_DONE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, setupParts,
 import type { Theme } from '../hooks/theme'
 import { EDIT_NOTES, PRISM_COLORS, bashEdits, columnWidths, contrast, describeShell, diffLines, diffTint, fullHue, movesTree, onTint, pathLanguage, previewBand, tint, wordTint, errorReason, formatDuration, groupSummary, isReadOnlyCall, programsOf, refusalReason, rememberCall, shortTarget, shortenPaths, withoutBashEdits } from '../hooks/render'
 import { claudeAt } from './claude-version'
+import { recordToasts } from './clipboard-env'
 import { DEFAULTS } from './manifest-defaults'
 import { footerRow, promptRow } from './rows'
+import { recordWrites, sessionStandIns, sessionStarts } from './session'
 
 const t = PRESETS['catppuccin-mocha']
 const BUTTON_PROBE = 'TextButtonProbe'
@@ -2500,29 +2502,47 @@ test('/prismantis setup walks every step, saves each pick through config, and ca
 })
 
 const paneStandIn = (on: Parameters<TestBody>[1], log: string[], surfaces: readonly ('terminal' | 'desktop')[] = ['terminal']) => {
+  const open = new Set<string>()
+  const blurred = new Set<string>()
   on('session.surfaces', () => ({ value: surfaces }))
   on('ui.open', (_, e) => {
     log.push(`open ${e.id}`)
+    open.add(e.id)
     return { value: { isPlaced: true as const } }
   })
   on('ui.close', (_, e) => {
     log.push(`close ${e.id}`)
+    open.delete(e.id)
     return { value: undefined }
   })
+  on('ui.panes', () => ({ value: [...open].map(id => ({ id, title: id, isShown: true, isFocused: !blurred.has(id), isPlaced: true })) as never }))
+  return { unload: (id: string) => open.delete(id), blur: (id: string) => blurred.add(id) }
+}
+
+const focusStandIn = (on: Parameters<TestBody>[1]): string[] => {
+  const rings: string[] = []
+  on('ui.focus', { plugin: '*' }, (_, e) => {
+    if (e.origin.kind !== 'plugin') return {}
+    rings.push(e.element ?? '')
+    return { value: {} } as never
+  })
+  return rings
 }
 
 const setupPane = ($: Parameters<TestBody>[0], surface: 'terminal' | 'desktop') =>
   $.ui.mount({ plugin: 'prismantis', surface, component: 'Pane', requestId: 'prismantis-setup', props: { title: 'prismantis setup', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 48 }, view: {} }, viewport: { columns: 180, rows: 50 } })
 
-test('/prismantis setup opens a pane in the terminal: arrows move through the styles with a preview of the one in focus, Enter saves it and shows the next step, the last pick closes the pane', async ($, on) => {
+test('/prismantis setup opens a pane in the terminal: arrows move through the styles with a preview of the one in focus, Enter saves it and shows the next step, the last pick closes the pane and the ring is not moved again when the mod starts over', async ($, on) => {
   const writes: { key: string; value: unknown }[] = []
   on('config.set', (_, e) => {
     writes.push({ key: e.key, value: e.value })
     return { value: e.value }
   })
-  on('ui.focus', () => ({}))
+  const rings = focusStandIn(on)
   const panes: string[] = []
   paneStandIn(on, panes)
+  sessionStandIns(on, { messages: true })
+  const clock = mock.clock(on)
   expect((await setupRun($, 'setup')).text).toBe(SETUP_PANE_OPENED)
   expect(panes).toEqual(['open prismantis-setup'])
   const pane = await setupPane($, 'terminal')
@@ -2556,6 +2576,10 @@ test('/prismantis setup opens a pane in the terminal: arrows move through the st
   await pane.press({ key: 'pick:places:chip' })
   expect(writes.map(w => `${w.key}=${String(w.value)}`)).toEqual(['prismantis.theme=nord', 'prismantis.tableStyle=grid', 'prismantis.taskStyle=progress', 'prismantis.headingStyle=uppercase', 'prismantis.copyButtonStyle=hover', 'prismantis.promptStyle=bar', 'prismantis.clock=24h', 'prismantis.toolStyle=tree-bold', 'prismantis.toolOutput=quiet', 'prismantis.diffStyle=bar', 'prismantis.agentTint=icon', 'prismantis.sessionTint=none', 'prismantis.talkMessageColor=plain', 'prismantis.pieStyle=bars', 'prismantis.handoffLayout=column', 'prismantis.stepsTitle=rule', 'prismantis.stepsProblem=under', 'prismantis.stepsMarkerWidth=one', 'prismantis.placeStyle=chip'])
   expect(panes).toEqual(['open prismantis-setup', 'close prismantis-setup'])
+  const moved = rings.length
+  await sessionStarts($)
+  await clock.settle()
+  expect(rings).toHaveLength(moved)
   await pane.unmount()
 })
 
@@ -2576,7 +2600,7 @@ test('/prismantis setup sent from a Remote Control client to a terminal session 
 
 test('/prismantis setup in the pane stays on the step and keeps the pane open when a save is refused', async ($, on) => {
   on('config.set', () => ({ deny: 'managed' }))
-  on('ui.focus', () => ({}))
+  focusStandIn(on)
   const toasts: string[] = []
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
@@ -2594,8 +2618,92 @@ test('/prismantis setup in the pane stays on the step and keeps the pane open wh
   await pane.unmount()
 })
 
+test('/prismantis setup moves the ring to the next step from the press, not from drawing the pane, which writes no state, and moves it back when the mod starts over', async ($, on) => {
+  on('config.set', (_, e) => ({ value: e.value }))
+  const rings = focusStandIn(on)
+  const written = recordWrites(on)
+  const panes: string[] = []
+  paneStandIn(on, panes)
+  sessionStandIns(on, { messages: true })
+  mock.env(on, {})
+  const clock = mock.clock(on)
+  await setupRun($, 'setup')
+  const pane = await setupPane($, 'terminal')
+  await pane.press({ key: 'pick:theme:nord' })
+  const tables = `pick:tables:${DEFAULTS.tableStyle}`
+  expect(rings).toEqual([tables])
+  await pane.unmount()
+  const before = written.length
+  const drawn = await setupPane($, 'terminal')
+  await clock.advance(1_000)
+  expect(await drawn.find({ type: 'Text', text: /Setup 2\/19: Tables/ })).toBeTruthy()
+  expect(written.slice(before)).toEqual([])
+  await sessionStarts($)
+  await clock.settle()
+  expect(rings).toEqual([tables, tables])
+  await drawn.unmount()
+})
+
+test('/prismantis setup forgets where the ring was when its pane went without a close the mod heard, so a later start moves no ring and shows no toast', async ($, on) => {
+  on('config.set', (_, e) => ({ value: e.value }))
+  const rings = focusStandIn(on)
+  const toasts = recordToasts(on)
+  const lands: unknown[] = []
+  on('state.set', { plugin: 'prismantis', key: 'setupLand' }, (_, e, next) => {
+    lands.push(e.value)
+    return next(e)
+  })
+  const stand = paneStandIn(on, [])
+  sessionStandIns(on, { messages: true })
+  mock.env(on, {})
+  const clock = mock.clock(on)
+  await setupRun($, 'setup')
+  const pane = await setupPane($, 'terminal')
+  await pane.press({ key: 'pick:theme:nord' })
+  expect(rings).toHaveLength(1)
+  await pane.unmount()
+  stand.unload('prismantis-setup')
+  const before = toasts.length
+  await sessionStarts($)
+  await clock.settle()
+  expect(rings).toHaveLength(1)
+  expect(lands.at(-1)).toBe('')
+  expect(toasts.slice(before).filter(text => text.startsWith('Setup could not move the ring'))).toEqual([])
+  await sessionStarts($)
+  await clock.settle()
+  expect(rings).toHaveLength(1)
+})
+
+test('/prismantis setup leaves the ring and its place alone when the mod starts over while its pane is open but the keyboard is elsewhere', async ($, on) => {
+  on('config.set', (_, e) => ({ value: e.value }))
+  const rings = focusStandIn(on)
+  const toasts = recordToasts(on)
+  const lands: unknown[] = []
+  on('state.set', { plugin: 'prismantis', key: 'setupLand' }, (_, e, next) => {
+    lands.push(e.value)
+    return next(e)
+  })
+  const stand = paneStandIn(on, [])
+  sessionStandIns(on, { messages: true })
+  mock.env(on, {})
+  const clock = mock.clock(on)
+  await setupRun($, 'setup')
+  const pane = await setupPane($, 'terminal')
+  await pane.press({ key: 'pick:theme:nord' })
+  expect(rings).toHaveLength(1)
+  stand.blur('prismantis-setup')
+  const written = lands.length
+  const before = toasts.length
+  await sessionStarts($)
+  await clock.settle()
+  expect(rings).toHaveLength(1)
+  expect(lands.slice(written)).toEqual([])
+  expect(toasts.slice(before).filter(text => text.startsWith('Setup could not'))).toEqual([])
+  await pane.unmount()
+})
+
 test('/prismantis setup in the pane takes the arrows for the ring when its list is taller than the pane, and leaves the wheel and the arrow past either end to scroll', async ($, on) => {
-  on('ui.focus', () => ({}))
+  focusStandIn(on)
   const scrolled: number[] = []
   on('ui.scroll', (_, e) => {
     scrolled.push(e.by)
@@ -2630,7 +2738,7 @@ test('/prismantis setup in the pane reports a save that fails, as when the engin
   on('config.set', () => {
     throw new Error('settings file is read-only')
   })
-  on('ui.focus', () => ({}))
+  focusStandIn(on)
   const toasts: string[] = []
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
@@ -2650,7 +2758,7 @@ test('/prismantis setup in the pane reports a save that fails, as when the engin
 
 test('/prismantis setup in the pane opens again on the last step when its save is refused', async ($, on) => {
   on('config.set', (_, e) => (e.key === 'prismantis.placeStyle' ? { deny: 'managed' } : { value: e.value }))
-  on('ui.focus', () => ({}))
+  focusStandIn(on)
   const toasts: string[] = []
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
@@ -2669,7 +2777,7 @@ test('/prismantis setup in the pane opens again on the last step when its save i
 
 test('/prismantis setup in the pane shows the next step and its toast before the save returns, since a save that changes a value reloads the mod', async ($, on) => {
   on('config.set', () => new Promise(() => undefined))
-  on('ui.focus', () => ({}))
+  focusStandIn(on)
   const toasts: string[] = []
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
@@ -2701,7 +2809,7 @@ test('/prismantis setup walks the steps in the transcript and closes the pane wh
 })
 
 test('/prismantis setup previews the theme random uses now when the ring is on random', { options: { theme: 'random' } }, async ($, on) => {
-  on('ui.focus', () => ({}))
+  focusStandIn(on)
   paneStandIn(on, [])
   await setupRun($, 'setup')
   const pane = await setupPane($, 'terminal')

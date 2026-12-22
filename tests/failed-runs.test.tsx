@@ -10,7 +10,8 @@ import { PIN_GLYPH, PIN_ROW, commandPinOf, pinInk, pinsFrom } from '../hooks/pin
 import { resolveStyle } from '../hooks/theme'
 import { DECIDED, checkedSpec } from '../hooks/trials'
 import type { OpenItem } from '../types'
-import { keepRows, recordToasts, runResult, startSession } from './clipboard-env'
+import { keepRows, recordToasts, runResult } from './clipboard-env'
+import { startSession } from './session'
 import { DEFAULTS } from './manifest-defaults'
 
 const row = (name: string, data: unknown): SessionMessage => ({ role: 'user', text: '', toolUses: [], name, data })

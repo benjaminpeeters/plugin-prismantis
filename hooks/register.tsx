@@ -712,29 +712,33 @@ const typesetLater = async ($: EngineInterface, latex: LatexSession, texs: strin
   for (const tex of texs) latex.pending.delete(formulaKey(color, tex))
 }
 
-const mathOfBlocks = async ($: EngineInterface, latex: LatexSession, surface: string, blocks: Block[]): Promise<Map<number, Typeset>> => {
+const typesetBatch = ($: EngineInterface, latex: LatexSession): Promise<void> =>
+  (latex.queue = latex.queue
+    .then(() => {
+      const texs = latex.batch
+      latex.batch = []
+      return texs.length === 0 ? undefined : typesetLater($, latex, texs)
+    })
+    .catch((err: unknown) => {
+      stopLatex(latex)
+      $.ui.toast(`prismantis stopped typesetting LaTeX for this session, so formulas stay text: ${reasonOf(err)}`)
+    }))
+
+const mathOfBlocks = async ($: EngineInterface, chores: Chores, latex: LatexSession, surface: string, blocks: Block[]): Promise<Map<number, Typeset>> => {
   const maths = [...blocks.entries()].flatMap(([i, block]) => {
     const tex = mathOf(block)
     return tex === null ? [] : [{ i, tex, key: formulaKey(latex.color, tex) }]
   })
-  if (surface !== 'terminal' || maths.length === 0) return new Map()
-  if (!latex.engine) $.clock.after(0, () => void latexEngine($, latex))
-  if (!latex.ready) return new Map()
+  if (surface !== 'terminal' || maths.length === 0 || !latex.ready) return new Map()
   for (const { key } of maths) latex.wanted.add(key)
   const store = (await read($, formulas)) as Record<string, Formula>
   const missing = latex.stopped ? [] : [...new Map(maths.map(({ key, tex }) => [key, tex]))].filter(([key]) => !store[key] && !latex.pending.has(key))
   if (missing.length) {
-    if (latex.batch.length === 0) {
-      $.clock.after(0, () => {
-        const texs = latex.batch
-        latex.batch = []
-        latex.queue = latex.queue.then(() => typesetLater($, latex, texs)).catch(() => stopLatex(latex))
-      })
-    }
     for (const [key, tex] of missing) {
       latex.pending.add(key)
       latex.batch.push(tex)
     }
+    askChore($, chores, 'math')
   }
   return new Map(maths.flatMap(({ i, tex, key }) => {
     const formula = store[key]
@@ -816,7 +820,59 @@ const readLinkReach = async ($: EngineInterface, style: Style): Promise<LinkReac
 
 const linkReach = ($: EngineInterface, probes: Probes, style: Style): Promise<LinkReach> => (probes.links ??= readLinkReach($, style))
 
-type PathChecks = { asked: Set<string>; batch: string[]; list?: readonly string[]; found: ReadonlySet<string> }
+type ChoreKind = 'paths' | 'math' | 'agents'
+
+type ChoreTargets = { checks: PathChecks; latex: LatexSession; talk: TalkState }
+
+const makeChores = () => {
+  const asked = new Set<ChoreKind>()
+  let sleeping: (() => void) | undefined
+  let started = false
+  const wake = (): void => {
+    const resolve = sleeping
+    sleeping = undefined
+    resolve?.()
+  }
+  return {
+    ask: (kind: ChoreKind, schedule: (wake: () => void) => void): void => {
+      const first = asked.size === 0
+      asked.add(kind)
+      if (first) schedule(wake)
+    },
+    run: (consume: (kind: ChoreKind) => void): void => {
+      if (started) return
+      started = true
+      void (async () => {
+        for (;;) {
+          if (asked.size === 0) await new Promise<void>(resolve => { sleeping = resolve })
+          const kinds = [...asked]
+          asked.clear()
+          for (const kind of kinds) consume(kind)
+        }
+      })()
+    },
+  }
+}
+
+type Chores = ReturnType<typeof makeChores>
+
+const doChore = ($: EngineInterface, targets: ChoreTargets, kind: ChoreKind): Promise<void> => {
+  switch (kind) {
+    case 'paths':
+      return statBatch($, targets.checks)
+    case 'math':
+      return typesetBatch($, targets.latex)
+    case 'agents':
+      return scanAgentCalls($, targets.talk)
+  }
+}
+
+const askChore = ($: EngineInterface, chores: Chores, kind: ChoreKind): void => chores.ask(kind, wake => $.clock.after(0, wake))
+
+const startChores = ($: EngineInterface, chores: Chores, targets: ChoreTargets): void =>
+  chores.run(kind => void doChore($, targets, kind).catch((err: unknown) => $.ui.toast(`prismantis: work a drawing asked for failed: ${reasonOf(err)}`)))
+
+type PathChecks = { asked: Set<string>; batch: string[]; list?: readonly string[]; found: ReadonlySet<string>; warned: boolean }
 
 const MAX_FOUND = 2000
 
@@ -826,25 +882,30 @@ const statPaths = async ($: EngineInterface, paths: string[]): Promise<void> => 
   if (hits.length) await update($, foundPaths, list => [...list, ...hits].slice(-MAX_FOUND))
 }
 
-const askPaths = ($: EngineInterface, checks: PathChecks, paths: string[]) => {
-  for (const path of paths) {
-    if (checks.asked.has(path)) continue
-    if (checks.batch.length === 0) {
-      $.clock.after(0, () => {
-        const batch = checks.batch
-        checks.batch = []
-        void statPaths($, batch).catch(() => undefined)
-      })
-    }
+const statBatch = async ($: EngineInterface, checks: PathChecks): Promise<void> => {
+  const batch = checks.batch
+  checks.batch = []
+  if (batch.length === 0) return
+  await statPaths($, batch).catch((err: unknown) => {
+    if (checks.warned) return
+    checks.warned = true
+    $.ui.toast(`prismantis could not keep which paths exist, so paths written without ./ stay unlinked: ${reasonOf(err)}`)
+  })
+}
+
+const askPaths = ($: EngineInterface, chores: Chores, checks: PathChecks, paths: string[]) => {
+  const fresh = [...new Set(paths)].filter(path => !checks.asked.has(path))
+  for (const path of fresh) {
     checks.asked.add(path)
     checks.batch.push(path)
   }
+  if (fresh.length) askChore($, chores, 'paths')
 }
 
-const withFoundPaths = async ($: EngineInterface, checks: PathChecks, style: Style, blocks: Block[]): Promise<Style> => {
+const withFoundPaths = async ($: EngineInterface, chores: Chores, checks: PathChecks, style: Style, blocks: Block[]): Promise<Style> => {
   const paths = pathsToProbe(blocks, style)
   if (paths.length === 0) return style
-  askPaths($, checks, paths)
+  askPaths($, chores, checks, paths)
   const list = await read($, foundPaths)
   if (list !== checks.list) {
     checks.list = list
@@ -1011,8 +1072,8 @@ type ReplyNotes = { id: string; press: boolean; wholeReply: Block[]; runs: Reado
 
 type Rest = { blocks: Block[]; columns: number; reply: string | undefined; open: string[]; notes: ReplyNotes }
 
-const drawRest = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, latex: LatexSession, probes: Probes, drawn: Style, surface: string, rest: Rest): Promise<RenderElement> => {
-  const math = await mathOfBlocks($, latex, surface, rest.blocks)
+const drawRest = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, chores: Chores, latex: LatexSession, probes: Probes, drawn: Style, surface: string, rest: Rest): Promise<RenderElement> => {
+  const math = await mathOfBlocks($, chores, latex, surface, rest.blocks)
   const pictures = await picturesOf($, latex.style, probes, surface, rest.blocks)
   return <el.Box key="tail" flexDirection="column" rowGap={1}>{drawMarkdown($, el, { ...drawn, copyPart: 'tail' }, rest.blocks, rest.columns, math, pictures, rest.reply, rest.open, rest.notes)}</el.Box>
 }
@@ -1820,10 +1881,12 @@ const openSetupPane = async ($: EngineInterface): Promise<string | undefined> =>
 
 const pickKey = (step: SetupStep, value: string) => `${SETUP_PICK}${step.name}:${value}`
 
-const showSetupStep = async ($: EngineInterface, at: number, step: SetupStep, value: string): Promise<void> => {
+const showSetupStep = async ($: EngineInterface, at: number, step: SetupStep, value: string): Promise<string> => {
+  const key = pickKey(step, value)
   await update($, setupFocus, () => value)
-  await update($, setupLand, () => pickKey(step, value))
+  await update($, setupLand, () => key)
   await update($, setupAt, () => at)
+  return key
 }
 
 const pickInPane = async ($: EngineInterface, picked: Picked, at: number, value: string, currentOf: (step: SetupStep) => string): Promise<void> => {
@@ -1831,22 +1894,34 @@ const pickInPane = async ($: EngineInterface, picked: Picked, at: number, value:
   const step = steps[at]!
   const nextStep = steps[at + 1]
   const done = `${step.title} set to ${value}.`
-  if (nextStep) await showSetupStep($, at + 1, nextStep, currentOf(nextStep))
-  else await $.ui.close({ id: SETUP_PANE })
-  $.ui.toast(nextStep ? done : `${done} Setup done.`)
+  if (nextStep) {
+    const key = await showSetupStep($, at + 1, nextStep, currentOf(nextStep))
+    $.ui.toast(done)
+    await landSetupFocus($, key)
+  } else {
+    await $.ui.close({ id: SETUP_PANE })
+    $.ui.toast(`${done} Setup done.`)
+  }
   const saved = await saveSetupPick($, picked, step, value)
   if (saved === done) return
   $.ui.toast(saved)
   if (!saved.startsWith('Could not')) return
-  await showSetupStep($, at, step, value)
+  const key = await showSetupStep($, at, step, value)
   if (!nextStep) await openPane($)
+  await landSetupFocus($, key)
 }
 
-const landSetupFocus = ($: EngineInterface, key: string): void => {
-  $.clock.after(0, async () => {
-    await $.ui.focus({ requestId: SETUP_PANE, key }).catch(() => undefined)
-    await update($, setupLand, land => (land === key ? '' : land))
-  })
+const landSetupFocus = async ($: EngineInterface, key: string): Promise<void> => {
+  const moved = await $.ui.focus({ requestId: SETUP_PANE, key }).catch((err: unknown) => ({ deny: reasonOf(err) }))
+  if (moved.deny !== undefined) $.ui.toast(`Setup could not move the ring to ${key.slice(SETUP_PICK.length)}: ${moved.deny}`)
+}
+
+const landSetupAgain = async ($: EngineInterface): Promise<void> => {
+  const land = await read($, setupLand)
+  if (!land) return
+  const pane = (await $.ui.panes()).find(open => open.id === SETUP_PANE)
+  if (pane === undefined) await update($, setupLand, () => '')
+  else if (pane.isFocused) await landSetupFocus($, land)
 }
 
 const setup = async ($: EngineInterface, picked: Picked, byPerson: boolean, stepName?: string, pick?: string): Promise<string> => {
@@ -2226,18 +2301,18 @@ const scanAgentCalls = async ($: EngineInterface, talk: TalkState): Promise<void
   $.ui.toast(`prismantis could not read the transcript, so messages to and from subagents it does not know draw as Claude Code draws them until a read works: ${failure}`)
 }
 
-const startScan = ($: EngineInterface, talk: TalkState): void => {
+const askScan = ($: EngineInterface, chores: Chores, talk: TalkState): void => {
   if (talk.scan !== 'idle') return
   talk.scan = 'reading'
-  $.clock.after(0, () => void scanAgentCalls($, talk))
+  askChore($, chores, 'agents')
 }
 
-const agentTypeOf = async ($: EngineInterface, talk: TalkState, ...keys: unknown[]): Promise<Settled<string | undefined>> => {
+const agentTypeOf = async ($: EngineInterface, chores: Chores, talk: TalkState, ...keys: unknown[]): Promise<Settled<string | undefined>> => {
   for (const agent of await $.agent.list()) noteAgent(talk, agent.type, agent.id, agent.name)
   const scanned = await read($, agentCalls)
   const type = typeAt(keys, key => talk.agents.get(key)) ?? typeAt(keys, key => (Object.hasOwn(scanned, key) ? scanned[key] : undefined))
   if (type !== undefined || talk.scan === 'done') return { settled: true, value: type }
-  startScan($, talk)
+  askScan($, chores, talk)
   return { settled: false }
 }
 
@@ -2261,25 +2336,25 @@ const talkHintOf = async ($: EngineInterface, cache: AgentColorCache, type: stri
   return { kind: 'agent', type, ...(badgeColor ? { badgeColor } : {}) }
 }
 
-const peerOf = async ($: EngineInterface, cache: AgentColorCache, talk: TalkState, style: Style, message: AsideMessage, key: string): Promise<TalkHint | undefined> => {
+const peerOf = async ($: EngineInterface, cache: AgentColorCache, chores: Chores, talk: TalkState, style: Style, message: AsideMessage, key: string): Promise<TalkHint | undefined> => {
   const sender = peerSender(style, message)
   if (sender === undefined) return undefined
   const kept = talk.hints.get(`msg:${key}`)
   if (kept) return kept
-  const lookup = await agentTypeOf($, talk, sender)
+  const lookup = await agentTypeOf($, chores, talk, sender)
   if (!lookup.settled) return undefined
   const hint = await talkHintOf($, cache, lookup.value, sender)
   rememberBounded(talk.hints, `msg:${key}`, hint)
   return hint
 }
 
-const sendOf = async ($: EngineInterface, cache: AgentColorCache, talk: TalkState, style: Style, call: LaunchCall): Promise<Settled<TalkHint | undefined>> => {
+const sendOf = async ($: EngineInterface, cache: AgentColorCache, chores: Chores, talk: TalkState, style: Style, call: LaunchCall): Promise<Settled<TalkHint | undefined>> => {
   const to = record(call.input).to
   if (style.toolStyle !== 'chat' || call.tool !== 'SendMessage' || typeof to !== 'string' || to === '') return { settled: true, value: undefined }
   const kept = talk.hints.get(`card:${call.tool_use_id}`)
   if (kept) return { settled: true, value: kept }
   const resumed = record(call.output).resumedAgentId
-  const lookup = await agentTypeOf($, talk, to, resumed)
+  const lookup = await agentTypeOf($, chores, talk, to, resumed)
   if (!lookup.settled) return lookup
   const send = lookup.value === undefined && typeof resumed === 'string' ? unknownAgent : await talkHintOf($, cache, lookup.value, to)
   rememberBounded(talk.sends, call.tool_use_id, send.kind)
@@ -2306,8 +2381,8 @@ const callToggle = async ($: EngineInterface, el: ReturnType<EngineInterface['ui
 
 type TalkAside = { tools: ReadonlyMap<string, string>; el: ReturnType<EngineInterface['ui']['resolve']>; style: Style; message: AsideMessage; columns: number | undefined; key: string }
 
-const talkAside = async ($: EngineInterface, cache: AgentColorCache, talk: TalkState, at: TalkAside): Promise<RenderElement | undefined> => {
-  const peer = await peerOf($, cache, talk, at.style, at.message, at.key)
+const talkAside = async ($: EngineInterface, cache: AgentColorCache, chores: Chores, talk: TalkState, at: TalkAside): Promise<RenderElement | undefined> => {
+  const peer = await peerOf($, cache, chores, talk, at.style, at.message, at.key)
   const toggle = peer === undefined ? undefined : await talkToggle($, at.el, `msg:${at.key}`)
   return messageAside(at.el, at.style, at.message, at.columns, peer, at.tools, toggle)
 }
@@ -2332,6 +2407,7 @@ export const register: Register = (on, options) => {
   const shared = new Map<string, ReturnType<typeof parse>>()
   let terminal: Terminal | null = null
   const fit = (viewport?: { isFullscreen?: boolean }): Style => (terminal === 'apple-terminal' && viewport?.isFullscreen ? { ...style, shape: 'inverse' } : style)
+  const chores = makeChores()
   const agentColors: AgentColorCache = {}
   const launchRuns = new Map<string, boolean>()
   const talk: TalkState = { hints: new Map(), sends: new Map(), agents: new Map(), scan: 'idle', warned: false }
@@ -2340,7 +2416,7 @@ export const register: Register = (on, options) => {
   const picked: Picked = { theme: firstTheme, options, latex }
   const probes: Probes = {}
   const context: OwnContext = { style, picked, probes, parse: text => parseCached(text), setTerminal: found => { terminal = found } }
-  const pathChecks: PathChecks = { asked: new Set(), batch: [], found: new Set() }
+  const pathChecks: PathChecks = { asked: new Set(), batch: [], found: new Set(), warned: false }
   const forSurface = (base: Style, surface: RenderSurface, links: LinkReach): Style => {
     const drawn = surface === 'terminal' ? (links.http || links.editor ? { ...base, httpLinks: links.http, editorLinks: links.editor, fileLinks: links.files, pathLinks: links.paths } : base) : { ...base, htmlCopy: null, nativeCode: true, gridFace: surface === 'desktop' }
     return surface === 'mobile' && drawn.copyButtonStyle !== 'inline' ? { ...drawn, copyButtonStyle: 'inline' } : drawn
@@ -2486,7 +2562,7 @@ export const register: Register = (on, options) => {
       if (quiet && isReadOnlyCall(e.props.tool, e.props.input)) rememberCall(readOnlyCalls, e.props.tool_use_id)
       if (!expandedCalls.has(e.props.tool_use_id)) {
         const el = $.ui.resolve(e)
-        const send = await sendOf($, agentColors, talk, style, e.props)
+        const send = await sendOf($, agentColors, chores, talk, style, e.props)
         if (!send.settled) return next(e)
         const stats = isEdit(e.props.tool) && !e.props.isErrored && style.editRow === 'file' ? fileStats(e.props.output) : undefined
         const toggle = await callToggle($, el, style, e.props)
@@ -2569,10 +2645,12 @@ export const register: Register = (on, options) => {
   })
 
   on('session.start', async ($, e, next) => {
+    startChores($, chores, { checks: pathChecks, latex, talk })
+    if (style.toolStyle === 'chat') askScan($, chores, talk)
+    void landSetupAgain($).catch((err: unknown) => $.ui.toast(`Setup could not move the ring back after a reload: ${reasonOf(err)}`))
     await seatPane($)
     terminal = await probe($, style, probes)
     void latexEngine($, latex)
-    if (style.toolStyle === 'chat') startScan($, talk)
     if (style.handoff) await registerTool($, handoffToolSpec(style), HANDOFF_TOOL, 'cards')
     if (style.steps) await registerTool($, STEPS_TOOL_SPEC, STEPS_TOOL, 'step cards')
     await settleOrphans($, style)
@@ -2715,11 +2793,14 @@ export const register: Register = (on, options) => {
     return queued
   })
 
-  let landing = ''
   const currentOf = (step: SetupStep): string => (step.key === 'theme' ? (options.theme === 'random' ? 'random' : picked.theme) : setupValueOf(style, step.key))
 
   on('ui.focus', async ($, e, next) => {
-    if (e.component === 'Pane' && e.requestId === SETUP_PANE && e.element?.startsWith(SETUP_PICK)) await update($, setupFocus, () => e.element!.slice(e.element!.indexOf(':', SETUP_PICK.length) + 1))
+    if (e.component === 'Pane' && e.requestId === SETUP_PANE && e.element?.startsWith(SETUP_PICK)) {
+      const element = e.element
+      await update($, setupFocus, () => element.slice(element.indexOf(':', SETUP_PICK.length) + 1))
+      await update($, setupLand, () => element)
+    }
     return next(e)
   })
 
@@ -2740,11 +2821,6 @@ export const register: Register = (on, options) => {
     const steps = setupSteps(PRESET_NAMES)
     const at = Math.min(await read($, setupAt), steps.length - 1)
     const step = steps[at]!
-    const land = await read($, setupLand)
-    if (land !== landing) {
-      landing = land
-      if (land) landSetupFocus($, land)
-    }
     const base = { ...forSurface(fit(e.viewport), e.surface, await linkReach($, probes, style)), copyButtons: false, pathLinks: false }
     const view: SetupView = { el: $.ui.resolve(e), base, options, at, step, current: currentOf(step), columns: e.props.bodyColumns, rows: e.props.scroll.bodyRows, cards: { open: await read($, unfolded), runs: await read($, handoffRuns) }, pick: value => void pickInPane($, picked, at, value, currentOf).catch((err: unknown) => $.ui.toast(`Setup could not finish the ${value} pick: ${reasonOf(err)}`)) }
     return setupKeyboardPane($, view, await read($, setupFocus), picked.theme)
@@ -2795,10 +2871,10 @@ export const register: Register = (on, options) => {
     const el = $.ui.resolve(e)
     const { Box } = el
     const reach = await linkReach($, probes, style)
-    const math = await mathOfBlocks($, latex, e.surface, blocks)
+    const math = await mathOfBlocks($, chores, latex, e.surface, blocks)
     const pictures = await picturesOf($, style, probes, e.surface, blocks)
     const open = await read($, unfolded)
-    const surfaceStyle = await withFoundPaths($, pathChecks, forSurface(fit(e.viewport), e.surface, reach), blocks)
+    const surfaceStyle = await withFoundPaths($, chores, pathChecks, forSurface(fit(e.viewport), e.surface, reach), blocks)
     return <Box flexDirection="column" rowGap={1} {...fullWidth(e.props.text)}>{drawMarkdown($, el, surfaceStyle, blocks, columnsOf(e.viewport), math, pictures, undefined, open, { id: e.requestId, press: reach.marks, wholeReply: blocks, runs: await read($, handoffRuns), shell: await readShell($) })}</Box>
   })
 
@@ -2810,7 +2886,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
     const kind = e.props.origin.kind
     const own = isKeyedByUser(e.props.origin) || (kind === 'unclassified' && !e.props.from && !e.props.task)
-    const aside = await talkAside($, agentColors, talk, { tools: callTools, el: $.ui.resolve(e), style: fit(e.viewport), message: e.props, columns: e.viewport?.columns, key: e.requestId })
+    const aside = await talkAside($, agentColors, chores, talk, { tools: callTools, el: $.ui.resolve(e), style: fit(e.viewport), message: e.props, columns: e.viewport?.columns, key: e.requestId })
     if (aside) return aside
     if (!own) return next(e)
     const time = await promptTime($, style, e.requestId, e.props.text)
@@ -2851,9 +2927,9 @@ export const register: Register = (on, options) => {
     const open = await read($, unfolded)
     const columns = columnsOf(e.viewport)
     const { body, rest, toggle } = replyParts($, el, style, blocks, e.requestId, columns, open)
-    const math = await mathOfBlocks($, latex, e.surface, body)
+    const math = await mathOfBlocks($, chores, latex, e.surface, body)
     const pictures = await picturesOf($, style, probes, e.surface, body)
-    const surfaceStyle = await withFoundPaths($, pathChecks, forSurface(fit(e.viewport), e.surface, reach), blocks)
+    const surfaceStyle = await withFoundPaths($, chores, pathChecks, forSurface(fit(e.viewport), e.surface, reach), blocks)
     // With replyCopy: footer, the terminal copies the whole reply from its turn footer, so a message carries no button of its own.
     const fromFooter = style.replyCopy === 'footer' && e.surface === 'terminal'
     const reply = !fromFooter && (blocks.length > 1 || hasRtl(e.props.text)) ? e.props.text : undefined
@@ -2864,7 +2940,7 @@ export const register: Register = (on, options) => {
     const isStepped = await isStepRow($, style, place, e.props.text, isSummary, continued)
     const drawn: Style = { ...surfaceStyle, ...(narration ? { narration } : {}), ...(isStepped && isSummary ? { dimProse: true } : {}) }
     const notes = { id: e.requestId, press: reach.marks, wholeReply: blocks, runs: await read($, handoffRuns), shell: await readShell($) }
-    const tail = rest === null || rest.length === 0 ? null : await drawRest($, el, latex, probes, drawn, e.surface, { blocks: rest, columns, reply, open, notes })
+    const tail = rest === null || rest.length === 0 ? null : await drawRest($, el, chores, latex, probes, drawn, e.surface, { blocks: rest, columns, reply, open, notes })
     const gutter = await replyGutter($, el, style, { requestId: e.requestId, text: e.props.text, first: e.props.isFirstOfReply, continued, isSummary })
     const message = (
       <Box key="msg" flexDirection="row">

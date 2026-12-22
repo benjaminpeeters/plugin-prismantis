@@ -13,7 +13,8 @@ import { resolveStyle } from '../hooks/theme'
 import { DECIDED, checkedSpec } from '../hooks/trials'
 import type { CommandItem, OpenItem, ReplyPin } from '../types'
 import { labelled } from './buttons'
-import { keepRows, recordToasts, runResult, startSession } from './clipboard-env'
+import { keepRows, recordToasts, runResult } from './clipboard-env'
+import { startSession } from './session'
 import { DEFAULTS } from './manifest-defaults'
 
 const REPLY = [

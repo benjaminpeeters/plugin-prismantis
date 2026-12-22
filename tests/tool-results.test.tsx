@@ -5,6 +5,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { agentDefinition, continuesLaunch } from '../hooks/render'
 import { labelled } from './buttons'
 import { claudeAt } from './claude-version'
+import { recordWrites, sessionStandIns, sessionStarts, startSession } from './session'
 
 const engine = (on: On) => on('ui.render', ($, e) => {
   const { Text } = $.ui.resolve(e)
@@ -170,6 +171,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     engine(on)
     const drawn = readsTranscript(on)
     inApp(on, [], SUBAGENTS)
+    await startSession($, on)
     const ui = await drawn($.ui.mount(fromSession))
     expect(await asideIn(ui)).toBe(true)
     expect(await ui.find({ type: 'Text', text: /^from session: plugin-prismantis-d8 · review stage: 7 of 7 jobs submitted$/ })).toBeTruthy()
@@ -186,6 +188,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     engine(on)
     const drawn = readsTranscript(on)
     inApp(on, [], SUBAGENTS)
+    await startSession($, on)
     const row = await drawn($.ui.mount(toSession))
     expect(await row.find({ type: 'Text', text: /^to session: plugin-prismantis-d8 · Ask for its status$/ })).toBeTruthy()
     expect((await row.find({ type: 'Text', text: /^ ⇢$/ }))?.props.color).toBe('magenta')
@@ -208,6 +211,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     engine(on)
     const drawn = readsTranscript(on)
     inApp(on, [], SUBAGENTS)
+    await startSession($, on)
     const row = await drawn($.ui.mount(toSession))
     expect(await asideIn(row)).toBe(false)
     await row.unmount()
@@ -751,6 +755,7 @@ test('a session named like an agent type that is not one of this session\'s agen
   const drawn = readsTranscript(on)
   inApp(on)
   agentFiles(on, COLORED)
+  await startSession($, on)
   const ui = await drawn($.ui.mount(peerFrom('weekly-news')))
   expect((await ui.find({ type: 'Text', text: /^weekly-news$/ }))?.props.backgroundColor).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /^from session: weekly-news · explorer: 24 files$/ })).toBeTruthy()
@@ -862,6 +867,7 @@ test('a send that reports success false says failed, its glyph in the failure co
   engine(on)
   const drawn = readsTranscript(on)
   inApp(on)
+  await startSession($, on)
   const ui = await drawn($.ui.mount({ ...wide, component: 'ToolUse', props: { tool_use_id: 's-6', tool: 'SendMessage', input: { to: 'gone-session', summary: 'Ping' }, output: { success: false, message: 'No agent named gone-session is reachable.' }, isRunning: false, isErrored: false, isInterrupted: false } }))
   expect(await ui.find({ type: 'Text', text: /^to session: gone-session · Ping failed$/ })).toBeTruthy()
   await ui.unmount()
@@ -881,6 +887,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     engine(on)
     const drawn = readsTranscript(on)
     inApp(on)
+    await startSession($, on)
     const ui = await drawn($.ui.mount(sessionPing))
     expect(await ui.find({ type: 'Text', text: /^from session: cage-2026-11-03-2$/ })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /pong from/ })).toBeUndefined()
@@ -891,6 +898,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     engine(on)
     const drawn = readsTranscript(on)
     inApp(on)
+    await startSession($, on)
     const ui = await drawn($.ui.mount({ ...sessionPing, requestId: 'u-click' }))
     expect(await labelled(ui, 'show message')).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /^pong from cage-2026-11-03-2\nsecond line$/ })).toBeUndefined()
@@ -906,6 +914,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     engine(on)
     const drawn = readsTranscript(on)
     inApp(on)
+    await startSession($, on)
     const row = await drawn($.ui.mount(sentPing))
     await row.press({ key: 'msgfold.rows' })
     expect(await row.find({ type: 'Text', text: /^Please reply pong\.$/ })).toBeTruthy()
@@ -927,6 +936,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     engine(on)
     const drawn = readsTranscript(on)
     inApp(on)
+    await startSession($, on)
     const ui = await drawn($.ui.mount(sessionPing))
     expect((await ui.find({ type: 'Text', text: /^ · pong from cage-2026-11-03-2$/ }))?.props.color).toBe('#dddddd')
     expect((await ui.find({ type: 'Text', text: /^from session: $/ }))?.props.color).toBe('magenta')
@@ -937,6 +947,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     engine(on)
     const drawn = readsTranscript(on)
     inApp(on)
+    await startSession($, on)
     const ui = await drawn($.ui.mount({ ...sessionPing, requestId: 'u-bg' }))
     await ui.press({ key: 'msgfold.rows' })
     expect((await ui.findAll({ type: 'Box' })).find(b => b.props.backgroundColor === '#202030')).toBeTruthy()
@@ -947,6 +958,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     engine(on)
     const drawn = readsTranscript(on)
     inApp(on)
+    await startSession($, on)
     const ui = await drawn($.ui.mount({ ...sessionPing, requestId: 'u-hex' }))
     const hover = await headHover(ui)
     expect(hover?.dimColor).toBeUndefined()
@@ -959,6 +971,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     engine(on)
     const drawn = readsTranscript(on)
     inApp(on)
+    await startSession($, on)
     const ui = await drawn($.ui.mount({ ...sessionPing, requestId: 'u-named' }))
     expect((await headHover(ui))?.dimColor).toBe(true)
     await ui.unmount()
@@ -967,28 +980,44 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
 const AGENT_CALL = [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 'x-4', tool: 'Agent', input: { subagent_type: 'feature-dev:code-explorer', description: 'Look', prompt: 'Look.' }, agentId: 'a-4' }] }]
 
-const transcriptReads = (on: On, readable: (read: number) => boolean) => {
-  const seen = { reads: 0, toasts: [] as string[] }
+const transcriptReads = (on: On) => {
+  const seen = { reads: 0, readable: true, toasts: [] as string[] }
   inAppWith(on, () => {
     seen.reads += 1
-    return readable(seen.reads) ? { value: AGENT_CALL as never } : { deny: 'transcript not ready' }
+    return seen.readable ? { value: AGENT_CALL as never } : { deny: 'transcript not ready' }
   })
   agentFiles(on, {})
   on('ui.toast', (_, e) => {
     seen.toasts.push(e.text)
     return { value: undefined }
   })
+  sessionStandIns(on)
   return seen
 }
 
-test('two subagent replies drawn at once after a reload share one transcript read and both become subagent rows once it lands', async ($, on) => {
+const scansAfterStart = async ($: Engine, seen: { reads: number }) => {
+  await sessionStarts($)
+  const at = seen.reads
+  return () => seen.reads - at
+}
+
+const EXPLORER = /^from subagent: feature-dev:code-explorer · /
+
+test('two subagent replies drawn after a reload, before the session starts again, keep Claude Code\'s rows and read nothing, then share one transcript read and both become subagent rows', async ($, on) => {
   engine(on)
-  const drawn = readsTranscript(on)
-  const seen = transcriptReads(on, () => true)
-  const [a, b] = await drawn(Promise.all([$.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-a' }), $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-b' })]))
-  expect(await a.find({ type: 'Text', text: /^from subagent: / })).toBeTruthy()
-  expect(await b.find({ type: 'Text', text: /^from subagent: / })).toBeTruthy()
-  expect(seen.reads).toBe(1)
+  const clock = mock.clock(on)
+  const seen = transcriptReads(on)
+  const written = recordWrites(on)
+  const [a, b] = await Promise.all([$.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-a' }), $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-b' })])
+  await clock.settle()
+  expect(await a.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
+  expect(await b.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
+  expect(seen.reads).toBe(0)
+  await sessionStarts($)
+  await clock.settle()
+  expect(await a.find({ type: 'Text', text: EXPLORER })).toBeTruthy()
+  expect(await b.find({ type: 'Text', text: EXPLORER })).toBeTruthy()
+  expect(written.filter(key => key === 'agentCalls')).toHaveLength(1)
   await a.unmount()
   await b.unmount()
 })
@@ -1007,8 +1036,10 @@ test('after a reload a subagent missing from the agent list is still found throu
   engine(on)
   const drawn = readsTranscript(on)
   inApp(on, [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 'x-1', tool: 'Agent', input: { subagent_type: 'feature-dev:code-explorer', description: 'Look', prompt: 'Look.' }, agentId: 'a-old' }] }])
+  sessionStandIns(on)
   const ui = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-old' }))
-  expect(await ui.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
+  await drawn(sessionStarts($))
+  expect(await ui.find({ type: 'Text', text: EXPLORER })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -1016,7 +1047,9 @@ test('after a reload a SendMessage to a subagent id is found through the Agent c
   engine(on)
   const drawn = readsTranscript(on)
   inApp(on, [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 'x-3', tool: 'Agent', input: { subagent_type: 'feature-dev:code-explorer', description: 'Look', prompt: 'Look.' }, agentId: 'a-gone' }] }])
+  sessionStandIns(on)
   const ui = await drawn($.ui.mount({ ...wide, component: 'ToolUse', props: { tool_use_id: 'm-gone', tool: 'SendMessage', input: { to: 'a-gone', summary: 'Go on', message: 'Go on.' }, output: { success: true }, isRunning: false, isErrored: false, isInterrupted: false } }))
+  await drawn(sessionStarts($))
   expect(await ui.find({ type: 'Text', text: /^to subagent: feature-dev:code-explorer · Go on$/ })).toBeTruthy()
   await ui.unmount()
 })
@@ -1024,42 +1057,48 @@ test('after a reload a SendMessage to a subagent id is found through the Agent c
 test('a reply drawn before the transcript is read keeps Claude Code\'s row until the read lands, then turns into the subagent row', async ($, on) => {
   engine(on)
   const clock = mock.clock(on)
-  const seen = transcriptReads(on, () => true)
+  const seen = transcriptReads(on)
+  const scans = await scansAfterStart($, seen)
   const ui = await $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-4' })
   expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
-  expect(seen.reads).toBe(0)
+  expect(scans()).toBe(0)
   await clock.settle()
-  expect(await ui.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: EXPLORER })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
-  expect(seen.reads).toBe(1)
+  expect(scans()).toBe(1)
   await ui.unmount()
 })
 
 test('a transcript read that failed leaves Claude Code\'s row without failing the drawing, and the next row reads it again', async ($, on) => {
   engine(on)
   const drawn = readsTranscript(on)
-  const seen = transcriptReads(on, read => read > 1)
+  const seen = transcriptReads(on)
+  const scans = await scansAfterStart($, seen)
+  seen.readable = false
   const first = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-4a' }))
   expect(await first.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
   expect(await first.find({ type: 'Text', text: /^from subagent: / })).toBeUndefined()
-  expect(seen.reads).toBe(1)
+  expect(scans()).toBe(1)
   await first.unmount()
+  seen.readable = true
   const ui = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-4b' }))
-  expect(await ui.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
-  expect(seen.reads).toBe(2)
+  expect(await ui.find({ type: 'Text', text: EXPLORER })).toBeTruthy()
+  expect(scans()).toBe(2)
   await ui.unmount()
 })
 
 test('a transcript that stays unreadable gives one toast with its reason, not one per row', async ($, on) => {
   engine(on)
   const drawn = readsTranscript(on)
-  const seen = transcriptReads(on, () => false)
+  const seen = transcriptReads(on)
+  const scans = await scansAfterStart($, seen)
+  seen.readable = false
   for (const id of ['u-5a', 'u-5b', 'u-5c']) {
     const ui = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: id }))
     expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
     await ui.unmount()
   }
-  expect(seen.reads).toBe(3)
+  expect(scans()).toBe(3)
   expect(seen.toasts).toHaveLength(1)
   expect(seen.toasts[0]).toContain('could not read the transcript')
   expect(seen.toasts[0]).toContain('transcript not ready')
@@ -1068,30 +1107,35 @@ test('a transcript that stays unreadable gives one toast with its reason, not on
 test('a transcript read that works after a failure draws the subagent row, and settles who is who for later rows without another read or toast', async ($, on) => {
   engine(on)
   const drawn = readsTranscript(on)
-  const seen = transcriptReads(on, read => read === 2)
+  const seen = transcriptReads(on)
+  const scans = await scansAfterStart($, seen)
+  seen.readable = false
   const failed = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-6a' }))
   await failed.unmount()
   expect(seen.toasts).toHaveLength(1)
+  seen.readable = true
   const read = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-6b' }))
-  expect(await read.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
+  expect(await read.find({ type: 'Text', text: EXPLORER })).toBeTruthy()
   await read.unmount()
+  seen.readable = false
   const later = await drawn($.ui.mount({ ...peerFrom('weekly-news'), requestId: 'u-6c' }))
   expect(await later.find({ type: 'Text', text: /^from session: weekly-news · / })).toBeTruthy()
   await later.unmount()
-  expect(seen.reads).toBe(2)
+  expect(scans()).toBe(2)
   expect(seen.toasts).toHaveLength(1)
 })
 
 test('a row drawn while the transcript read is still being stored keeps Claude Code\'s row, caches no session row, and becomes the subagent row once it is stored', async ($, on) => {
   engine(on)
   const clock = mock.clock(on)
-  const seen = transcriptReads(on, () => true)
+  const seen = transcriptReads(on)
   let held = 0
   on('state.set', { plugin: 'prismantis', key: 'agentCalls' }, async (_, e, next) => {
     held += 1
     await clock.sleep(10)
     return next(e)
   })
+  const scans = await scansAfterStart($, seen)
   const first = await $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-7a' })
   await clock.settle()
   expect(held).toBe(1)
@@ -1099,9 +1143,9 @@ test('a row drawn while the transcript read is still being stored keeps Claude C
   expect(await during.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
   expect(await during.find({ type: 'Text', text: /^from session: / })).toBeUndefined()
   await clock.advance(10)
-  expect(await during.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
-  expect(await first.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
-  expect(seen.reads).toBe(1)
+  expect(await during.find({ type: 'Text', text: EXPLORER })).toBeTruthy()
+  expect(await first.find({ type: 'Text', text: EXPLORER })).toBeTruthy()
+  expect(scans()).toBe(1)
   await first.unmount()
   await during.unmount()
 })
@@ -1109,20 +1153,37 @@ test('a row drawn while the transcript read is still being stored keeps Claude C
 test('a transcript read whose result could not be stored is not taken as done: it warns once and the next row reads again', async ($, on) => {
   engine(on)
   const drawn = readsTranscript(on)
-  const seen = transcriptReads(on, () => true)
+  const seen = transcriptReads(on)
   let writes = 0
   on('state.set', { plugin: 'prismantis', key: 'agentCalls' }, (_, e, next) => {
     writes += 1
     return writes === 1 ? { deny: 'state store full' } : next(e)
   })
+  const scans = await scansAfterStart($, seen)
   const first = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-8a' }))
   expect(await first.find({ type: 'Text', text: /^engine$/ })).toBeTruthy()
   expect(seen.toasts).toHaveLength(1)
   expect(seen.toasts[0]).toContain('state store full')
   await first.unmount()
   const again = await drawn($.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-8b' }))
-  expect(await again.find({ type: 'Text', text: /^from subagent: feature-dev:code-explorer · / })).toBeTruthy()
-  expect(seen.reads).toBe(2)
+  expect(await again.find({ type: 'Text', text: EXPLORER })).toBeTruthy()
+  expect(scans()).toBe(2)
   expect(seen.toasts).toHaveLength(1)
   await again.unmount()
+})
+
+test('drawing a message row whose sender is unknown writes no state and reads no transcript; the scan it asks for runs and writes after the session starts', async ($, on) => {
+  engine(on)
+  const clock = mock.clock(on)
+  const seen = transcriptReads(on)
+  const written = recordWrites(on)
+  const ui = await $.ui.mount({ ...peerFrom('feature-dev:code-explorer'), requestId: 'u-9' })
+  await clock.advance(1_000)
+  expect(written).toEqual([])
+  expect(seen.reads).toBe(0)
+  await sessionStarts($)
+  await clock.settle()
+  expect(written).toContain('agentCalls')
+  expect(await ui.find({ type: 'Text', text: EXPLORER })).toBeTruthy()
+  await ui.unmount()
 })

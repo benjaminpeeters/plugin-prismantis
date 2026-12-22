@@ -17,7 +17,8 @@ import type { TrialSpec } from '../hooks/trials'
 import { DECIDED, TRIAL_STATE, bandRun, checkSummary, checkedSpec, noteInRun, startRun } from '../hooks/trials'
 import { DEFAULTS } from './manifest-defaults'
 import { labelled } from './buttons'
-import { keepRows, recordCopies, recordToasts, startSession } from './clipboard-env'
+import { keepRows, recordCopies, recordToasts } from './clipboard-env'
+import { startSession } from './session'
 
 const card = (command: string, kind: 'claude' | 'terminal') => ({ entries: [{ kind, where: kind === 'claude' ? 'here' : 'any terminal', command, purpose: 'A step of the work' }] })
 const prompt = (text: string): SessionMessage => ({ role: 'user', text, toolUses: [] })

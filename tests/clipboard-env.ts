@@ -1,5 +1,4 @@
 import type { On, SessionMessage } from 'claude-code'
-import type { Engine } from 'claude-code/testing'
 import { mock } from 'claude-code/testing'
 
 export const clipboardEnv = (on: On, platform: 'macos' | 'other', environment: Record<string, string> = {}) => {
@@ -20,12 +19,6 @@ export const keepRows = (on: On, messages: SessionMessage[], kept: readonly Sess
     return next(e)
   })
   return { rows, clock }
-}
-
-export const startSession = async ($: Engine, on: On) => {
-  on('session.start', () => ({ cwd: '/tmp' }))
-  on('tool.register', (_, e) => ({ value: { tool: `mcp__prismantis__${e.name}` } }))
-  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
 }
 
 export const runResult = (exitCode: number, stderr = '', stdout = '') =>

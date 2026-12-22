@@ -6,7 +6,8 @@ import { HANDOFF_TOOL } from '../hooks/handoff'
 import { RAN_ROW } from '../hooks/open-items'
 import { DRAFT_IN_BOX, filledMark, isOwnCommand, ownCommands, pendingFill } from '../hooks/own-run'
 import { DECIDED } from '../hooks/trials'
-import { keepRows, recordToasts, startSession } from './clipboard-env'
+import { keepRows, recordToasts } from './clipboard-env'
+import { startSession } from './session'
 
 const SURFACES = ['terminal', 'desktop'] as const
 

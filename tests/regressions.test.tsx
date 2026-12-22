@@ -14,6 +14,7 @@ import { claudeAt, linksHttp } from './claude-version'
 import { clipboardEnv, recordCopies, recordToasts } from './clipboard-env'
 import { DEFAULTS } from './manifest-defaults'
 import { blockButtons } from './buttons'
+import { recordWrites, sessionStandIns, sessionStarts } from './session'
 
 const hl = { numbers: true, paths: true }
 
@@ -906,9 +907,11 @@ const shape = (node: unknown): string => JSON.stringify(withoutLinks(node))
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`paths without ./ and Windows paths link once a stat finds them, not before, on ${surface}`, async ($, on) => {
+    sessionStandIns(on, { messages: true })
     filesAt(on, '2.1.289')
     const clock = mock.clock(on)
     const stats = await onDisk($, on)
+    await sessionStarts($)
     if (surface === 'terminal' && !(await linksHttp($.ui.mount(mount('[/x](file:///x)'))))) return
     const ui = await $.ui.mount({ ...mount(LOOSE, 400), surface })
     expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual([])
@@ -922,9 +925,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
 }
 
 test('prose with slashes and missing paths draws as before; their stats run after the draw', async ($, on) => {
+  sessionStandIns(on, { messages: true })
   filesAt(on, '2.1.289')
   const clock = mock.clock(on)
   const stats = await onDisk($, on)
+  await sessionStarts($)
   if (!(await linksHttp($.ui.mount(mount('[/x](file:///x)'))))) return
   const ui = await $.ui.mount(mount(`${LOOSE}\n\n${NOT_PATHS}`, 400))
   expect(stats).toEqual([])
@@ -939,10 +944,31 @@ test('prose with slashes and missing paths draws as before; their stats run afte
   await ui.unmount()
 })
 
+test('drawing a reply with paths writes no state and stats nothing before the session starts; then the stats run and their result is written', async ($, on) => {
+  sessionStandIns(on, { messages: true })
+  filesAt(on, '2.1.289')
+  const clock = mock.clock(on)
+  const written = recordWrites(on)
+  const stats = await onDisk($, on)
+  if (!(await linksHttp($.ui.mount(mount('[/x](file:///x)'))))) return
+  const ui = await $.ui.mount(mount(LOOSE, 400))
+  await clock.advance(1_000)
+  expect(written).toEqual([])
+  expect(stats).toEqual([])
+  expect(await ui.findAll({ type: 'Link' })).toEqual([])
+  await sessionStarts($)
+  await clock.settle()
+  expect(written).toContain('foundPaths')
+  expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual(LOOSE_HREFS)
+  await ui.unmount()
+})
+
 test('each path is stat-ed once a session however many times a streaming reply redraws', async ($, on) => {
+  sessionStandIns(on, { messages: true })
   filesAt(on, '2.1.289')
   const clock = mock.clock(on)
   const stats = await onDisk($, on)
+  await sessionStarts($)
   if (!(await linksHttp($.ui.mount(mount('[/x](file:///x)'))))) return
   const text = `${LOOSE}\n\n${NOT_PATHS}`
   for (let end = 8; end <= text.length; end += 8) {
@@ -962,6 +988,7 @@ test('each path is stat-ed once a session however many times a streaming reply r
 })
 
 test('a path named before a tool creates it links once the tool ran', async ($, on) => {
+  sessionStandIns(on, { messages: true })
   filesAt(on, '2.1.289')
   const clock = mock.clock(on)
   let made = false
@@ -970,6 +997,7 @@ test('a path named before a tool creates it links once the tool ran', async ($, 
     made = true
     return { result: 'ok', text: 'ok' }
   })
+  await sessionStarts($)
   if (!(await linksHttp($.ui.mount(mount('[/x](file:///x)'))))) return
   const plan = await $.ui.mount(mount("I'll create src/new.ts."))
   await clock.settle()
@@ -985,9 +1013,11 @@ test('a path named before a tool creates it links once the tool ran', async ($, 
 const REPORT = '/work/app/notes/R1.1a_reply_versions.pdf'
 
 test('a path with dotted numbers and underscores links in prose and as a whole code span; a ~/ path in code stays plain', async ($, on) => {
+  sessionStandIns(on, { messages: true })
   filesAt(on, '2.1.289')
   const clock = mock.clock(on)
   fileAt(on, REPORT)
+  await sessionStarts($)
   if (!(await linksHttp($.ui.mount(mount('[/x](file:///x)'))))) return
   const ui = await $.ui.mount(mount('The PDF is `notes/R1.1a_reply_versions.pdf`, also notes/R1.1a_reply_versions.pdf, not `~/notes/R1.1a_reply_versions.pdf`.'))
   expect(await ui.findAll({ type: 'Link' })).toEqual([])
@@ -1000,9 +1030,11 @@ test('a path with dotted numbers and underscores links in prose and as a whole c
 })
 
 test('a line number after a path stays out of its link with number colors off', { options: { highlightNumbers: false } }, async ($, on) => {
+  sessionStandIns(on, { messages: true })
   filesAt(on, '2.1.289')
   const clock = mock.clock(on)
   await onDisk($, on)
+  await sessionStarts($)
   if (!(await linksHttp($.ui.mount(mount('[/x](file:///x)'))))) return
   const ui = await $.ui.mount(mount('See src/app.ts:42 and C:\\work\\notes\\plan.md:7.'))
   await clock.settle()
