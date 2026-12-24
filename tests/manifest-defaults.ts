@@ -77,6 +77,7 @@ export const DEFAULTS: PluginOptions = {
   handoffPrompt: true,
   handoffHighlight: true,
   handoffFold: "4",
+  handoffRefused: "count",
   steps: true,
   stepsTitle: "strip",
   stepsProblem: "corner",

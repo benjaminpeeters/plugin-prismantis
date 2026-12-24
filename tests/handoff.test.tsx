@@ -55,24 +55,28 @@ test('every malformed entry is a problem, never dropped silently', () => {
       '/login has no # explanation',
       'CMD: | has no command lines indented 4 spaces',
     ],
+    heads: ['CMD: /reload-plugins', 'CLAUDE: /login', 'CMD: |'],
   })
-  expect(parseHandoff([])).toEqual({ ok: false, problems: ['no CLAUDE: or CMD: entry'] })
+  expect(parseHandoff([])).toEqual({ ok: false, problems: ['no CLAUDE: or CMD: entry'], heads: [] })
 })
 
 test('a CLAUDE: entry that is not one line starting with / is a problem of the block, naming the fix', () => {
   expect(parseHandoff(['CLAUDE: ! xdg-open /home/me/papers/a-long-name.pdf', '  # opens the paper'])).toEqual({
     ok: false,
     problems: ['CLAUDE: ! xdg-open /home/me/papers/a-long-name.pdf is a shell command, not a Claude Code input: drop the ! and put it in a CMD: entry (or the handoff tool with kind terminal)'],
+    heads: ['CLAUDE: ! xdg-open /home/me/papers/a-long-name.pdf'],
   })
   expect(parseHandoff(['CLAUDE: reload the plugins', '  # loads them'])).toEqual({
     ok: false,
     problems: ['CLAUDE: reload the plugins is not a Claude Code input: it must start with / (a shell command is keyed CMD:)'],
+    heads: ['CLAUDE: reload the plugins'],
   })
   expect(parseHandoff(['CLAUDE: |', '    /compact', '    /config', '  # two inputs'])).toEqual({
     ok: false,
     problems: ['CLAUDE: /compact is more than one line: a Claude Code input is one line starting with /'],
+    heads: ['CLAUDE: |'],
   })
-  expect(parseHandoff(['CLAUDE:', '  # nothing'])).toEqual({ ok: false, problems: ['CLAUDE: has no command'] })
+  expect(parseHandoff(['CLAUDE:', '  # nothing'])).toEqual({ ok: false, problems: ['CLAUDE: has no command'], heads: ['CLAUDE:'] })
 })
 
 test('a terminal command that opens with an absolute path is not a slash command', () => {
@@ -163,7 +167,7 @@ test('runIcon replaces the run mark\'s glyph, padded to three cells like the cop
   await ui.unmount()
 })
 
-test('a block with any problem is not drawn as a card: it stays code, under a red note pointing to the format', async ($, on) => {
+test('with handoffRefused full, a block with any problem is not drawn as a card: it stays code, under a red note pointing to the format', { options: { handoffRefused: 'full' } }, async ($, on) => {
   recordCopies(on)
   const broken = '```handoff\n/plugin marketplace remove claude-plugin-meta\n/reload-plugins\n```'
   const ui = await $.ui.mount({ ...mount(), props: { text: broken, isFirstOfReply: true } })
@@ -175,7 +179,93 @@ test('a block with any problem is not drawn as a card: it stays code, under a re
   await ui.unmount()
 })
 
-test('one bad entry rejects the whole card, valid entries included', async $ => {
+type DrawnNode = { hover?: { scope?: string }; children?: unknown[] }
+
+const hoverScopes = (node: DrawnNode): string[] => [
+  ...(node.hover?.scope ? [node.hover.scope] : []),
+  ...(node.children ?? []).flatMap(child => (child && typeof child === 'object' ? hoverScopes(child as DrawnNode) : [])),
+]
+
+const REFUSED = '```handoff\nCLAUDE: ! xdg-open /tmp/x.pdf\n  # opens the PDF\n```'
+
+const REFUSED_PROBLEM = 'CLAUDE: ! xdg-open /tmp/x.pdf is a shell command, not a Claude Code input: drop the ! and put it in a CMD: entry (or the handoff tool with kind terminal)'
+
+const REFUSED_FULL = `✗ handoff: ${REFUSED_PROBLEM}\n✗ handoff: not drawn as a card; ${HANDOFF_FORMAT}`
+
+test('handoffRefused takes count, full, problem or entries, and fails loudly on anything else, naming the option', () => {
+  expect(resolveStyle(DEFAULTS).handoffRefused).toBe('count')
+  for (const value of ['count', 'full', 'problem', 'entries']) expect(resolveStyle({ ...DEFAULTS, handoffRefused: value }).handoffRefused).toBe(value)
+  for (const value of ['', 'disclosure', 'Count', true]) expect(() => resolveStyle({ ...DEFAULTS, handoffRefused: value })).toThrow(/handoffRefused must be one of count, full, problem, entries/)
+})
+
+for (const [value, line] of [['count', /^✗ handoff block not drawn as a card · 1 problem$/], ['problem', new RegExp(`^✗ ${REFUSED_PROBLEM.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)], ['entries', /^✗ not drawn as a card: CLAUDE: ! xdg-open \/tmp\/x\.pdf$/]] as const) {
+  test(`handoffRefused ${value} folds a refused block to one red line whose show button opens the full drawing and hide closes it, per reply`, { options: { handoffRefused: value } }, async $ => {
+    const ui = await $.ui.mount({ ...mount(), requestId: 'r1', props: { text: REFUSED, isFirstOfReply: true } })
+    const other = await $.ui.mount({ ...mount(), requestId: 'r2', props: { text: REFUSED, isFirstOfReply: true } })
+    expect((await ui.find({ type: 'Text', text: line }))?.props.wrap).toBe('truncate-end')
+    expect(await ui.find({ type: 'Text', text: REFUSED_FULL })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /# opens the PDF/ })).toBeUndefined()
+    await ui.press({ key: 'refusedfold' })
+    expect(await ui.find({ type: 'Text', text: REFUSED_FULL })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /# opens the PDF/ })).toBeTruthy()
+    expect(await labelled(ui, 'hide')).toBeTruthy()
+    expect(await other.find({ type: 'Text', text: /# opens the PDF/ })).toBeUndefined()
+    await ui.press({ key: 'refusedfold' })
+    expect(await ui.find({ type: 'Text', text: /# opens the PDF/ })).toBeUndefined()
+    await other.unmount()
+    await ui.unmount()
+  })
+}
+
+test('handoffRefused entries names only the CLAUDE: and CMD: lines of a block, not its stray lines, and the count when it has none', { options: { handoffRefused: 'entries' } }, async $ => {
+  const stray = '```handoff\nstray words\nCLAUDE: ! xdg-open /tmp/x.pdf\n  # opens the PDF\n```'
+  const ui = await $.ui.mount({ ...mount(), props: { text: stray, isFirstOfReply: true } })
+  expect(await ui.find({ type: 'Text', text: /^✗ not drawn as a card: CLAUDE: ! xdg-open \/tmp\/x\.pdf$/ })).toBeTruthy()
+  await ui.unmount()
+  const none = await $.ui.mount({ ...mount(), props: { text: '```handoff\nonly words\n```', isFirstOfReply: true } })
+  expect(await none.find({ type: 'Text', text: /^✗ handoff block not drawn as a card · 1 problem$/ })).toBeTruthy()
+  await none.unmount()
+})
+
+test('with hover copy buttons, an opened refused block in each of two replies gets a copy scope of its own', { options: { copyButtonStyle: 'hover' } }, async $ => {
+  const scopes = async (requestId: string): Promise<string[]> => {
+    const ui = await $.ui.mount({ ...mount(), requestId, props: { text: REFUSED, isFirstOfReply: true } })
+    await ui.press({ key: 'refusedfold' })
+    const found = hoverScopes((await ui.drawn()) as DrawnNode).filter(scope => scope.startsWith('copy:'))
+    await ui.unmount()
+    return found
+  }
+  const first = await scopes('r1')
+  const second = await scopes('r2')
+  expect(first.length).toBeGreaterThan(0)
+  expect(first.every(scope => scope.includes('.refused:'))).toBe(true)
+  expect(first.filter(scope => second.includes(scope))).toEqual([])
+})
+
+test('a refused block opened under a folded reply stays open when the reply fold opens, and the reverse', { options: { replyFold: '5', replyFoldTail: '2' } }, async $ => {
+  const long = [...Array.from({ length: 20 }, (_, i) => `Paragraph ${i + 1}.`), REFUSED].join('\n\n')
+  const ui = await $.ui.mount({ ...mount(), requestId: 'long', props: { text: long, isFirstOfReply: true } })
+  expect(await labelled(ui, 'show')).toBeTruthy()
+  await ui.press({ key: 'refusedfold' })
+  expect(await ui.find({ type: 'Text', text: /# opens the PDF/ })).toBeTruthy()
+  await ui.press({ key: 'replyfold' })
+  expect(await ui.find({ type: 'Text', text: /^Paragraph 10\.$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /# opens the PDF/ })).toBeTruthy()
+  await ui.press({ key: 'refusedfold' })
+  await ui.press({ key: 'replyfold' })
+  expect(await ui.find({ type: 'Text', text: /# opens the PDF/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('handoffRefused full draws a refused block whole, a red line per problem, one naming the format, then the block as code, with no button', { options: { handoffRefused: 'full' } }, async $ => {
+  const ui = await $.ui.mount({ ...mount(), props: { text: REFUSED, isFirstOfReply: true } })
+  expect(await ui.find({ type: 'Text', text: REFUSED_FULL })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /# opens the PDF/ })).toBeTruthy()
+  expect(await labelled(ui, 'show')).toBeUndefined()
+  await ui.unmount()
+})
+
+test('one bad entry rejects the whole card, valid entries included', { options: { handoffRefused: 'full' } }, async $ => {
   const mixed = '```handoff\nCLAUDE: /reload-plugins\n  # loads the change\nCMD: /add-dir ~/x\n  # miskeyed\n```'
   const ui = await $.ui.mount({ ...mount(), props: { text: mixed, isFirstOfReply: true } })
   expect(await ui.find({ type: 'Text', text: /^Claude Command$/ })).toBeUndefined()

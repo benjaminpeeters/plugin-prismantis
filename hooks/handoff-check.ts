@@ -2,8 +2,8 @@ import type { TurnStepToolUse } from 'claude-code'
 
 import { SLASH, SLASH_NAME } from './cards'
 import { isDraftLang } from './draft'
-import type { Handoff } from './handoff'
-import { HANDOFF_TOOL, isHandoffLang, mergedHandoff, parseHandoff, toolHandoff } from './handoff'
+import type { Handoff, Some } from './handoff'
+import { HANDOFF_TOOL, isHandoffLang, isSome, mergedHandoff, parseHandoff, toolHandoff } from './handoff'
 import { FENCE, closerOf } from './markdown'
 import { runName } from './notes'
 import { STEPS_TOOL, toolSteps } from './steps'
@@ -50,18 +50,12 @@ const inFence = (fence: Fence, line: string): FenceStep => {
   return { fence, names: fence.kind === 'code' ? leadingIn(line) : [] }
 }
 
-type Some<T> = readonly [T, ...T[]]
-
-const isSome = <T>(list: readonly T[]): list is Some<T> => list.length > 0
-
 type BlocksRead = { handed: string[]; problems: [] } | { handed: []; problems: Some<string> }
 
 const blocksRead = (blocks: readonly (readonly string[])[]): BlocksRead => {
   if (!blocks.length) return { handed: [], problems: [] }
   const handoff = parseHandoff(mergedHandoff(blocks))
-  if (handoff.ok) return { handed: claudeCommands(handoff), problems: [] }
-  if (!isSome(handoff.problems)) throw new Error('parseHandoff refused a handoff block without naming a problem')
-  return { handed: [], problems: handoff.problems }
+  return handoff.ok ? { handed: claudeCommands(handoff), problems: [] } : { handed: [], problems: handoff.problems }
 }
 
 export type ReplyScan = { named: string[] } & BlocksRead

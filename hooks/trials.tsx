@@ -372,6 +372,8 @@ export const DECIDED: readonly Decision[] = checkedDecisions([
   { feature: 'cmdpin', variable: 'bandPin', pick: 'tail', decided: '2026-12-09' },
   { feature: 'failmark', variable: 'failMark', pick: 'cross', decided: '2026-12-15' },
   { feature: 'ownrun', variable: 'ownRun', pick: 'fill', decided: '2026-12-21' },
+  { feature: 'noise', variable: 'refusedBlock', pick: 'count', decided: '2026-12-23' },
+  { feature: 'handoffs', variable: 'handoffMerge', pick: 'all', decided: '2026-12-23' },
 ])
 
 const refuseDecided = (feature: TrialSpec): void => {

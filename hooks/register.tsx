@@ -17,8 +17,8 @@ import type { AskButton, DetailsFold, EntryPin, FillButton, RunButton, RunTarget
 import { RUN_PURPLE, accentOf, cardGlyph } from './cards'
 import type { OwnCommand } from './own-run'
 import { DRAFT_IN_BOX, FILLS_KEPT, filledMark, isOwnCommand, ownCommands, pendingFill } from './own-run'
-import type { Handoff, HandoffCard } from './handoff'
-import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawnHandoff, explainPrompt, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, toolHandoff } from './handoff'
+import type { Handed, HandoffCard, Refusal } from './handoff'
+import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawRefusedFold, drawnHandoff, explainPrompt, handoffRejection, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, parseHandoff, toolHandoff } from './handoff'
 import type { HandedOver, Reminder } from './handoff-check'
 import { handedCommands, handoffReminder, reminderOf, reminderTopic, scanReply, unhanded, withHanded } from './handoff-check'
 import type { BackgroundShellRun, MarkedFace, ShellAction, ShellButton, ShellTools } from './runs'
@@ -49,13 +49,13 @@ import { NOTES_SHOWN, NOTES_RUN_ID, NOTES_SEEN, PICK_ARG, PICK_CHOICES, entryPro
 import type { Folds, Picker } from './notes-draw'
 import { drawNotes, paintOf } from './notes-draw'
 import { drawDiagrams } from './mermaid'
-import type { CopyButton, DrawFold, DrawPaste, Fold, FoldLook, TerminalEnv } from './render'
+import type { CopyButton, DrawFold, DrawnBlock, DrawPaste, Fold, FoldLook, TerminalEnv } from './render'
 import type { AgentColors, AsideMessage, RowHint, RowToggle, TalkHint, TalkKind, ToolRow } from './render'
 import { MARK, MESSAGE_LOOK, agentColor, agentDefinition, delegatedType, sentMessage, unknownAgent, callEnding, continuesLaunch, launchedInBackground, columnsOf, hintAside, isAsk, messageAside, peerSender, record, rememberBounded, withStepRule, renderAnswers, renderHintAside, asideResult, resultAside, bashEdits, fileStats, glyphButton, foldLook, foldPlainPrompt, foldReply, foldOpen, iconButton, drawMath, drawsHyperlinks, editNotes, fileRoot, hasShellOutput, instanceKey, isReadOnlyCall, leftToEngine, markerRoom, mirrored, noteTip, proseMeasure, pasteLang, pathsToProbe, remember, rememberCall, renderBashEdits, renderBlocks, renderDiffCard, renderExpandedShell, renderFailure, renderShellResult, renderToolGroup, renderToolRow, renderTurnDuration, renderUserPrompt, takesClickableMarks, takesEditorLinks, takesHttpLinks, withoutBashEdits } from './render'
 import type { SetupStep } from './help'
-import { HINT, ISSUE_HINT, SETUP_DONE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, setupValueOf, showcaseText } from './help'
+import { HINT, ISSUE_HINT, REFUSED_SAMPLE, SETUP_DONE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, setupValueOf, showcaseText } from './help'
 import { PRESET_NAMES } from './presets'
-import type { HandoffCardLayout, Style } from './theme'
+import type { FoldedRefusal, HandoffCardLayout, Style } from './theme'
 import { RANDOM_THEMES, pickTheme, resolveStyle, stackedIndent } from './theme'
 import type { Terminal } from './rtl'
 import { ROW_MARK_TEXT, TERMINALS, hasRtl, opensLatin } from './rtl'
@@ -1162,7 +1162,7 @@ const handoffCard = (buttons: ReturnType<typeof cardButtons>, fold: DetailsFold,
 
 const CARD_INDENT = 2
 
-const placedCard = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, handoff: Extract<Handoff, { ok: true }>, card: HandoffCard, key: string, columns: number): RenderElement => (
+const placedCard = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, handoff: Handed, card: HandoffCard, key: string, columns: number): RenderElement => (
   <el.Box key={key} paddingLeft={CARD_INDENT}>{drawHandoff(el, style, handoff, { ...card, span: proseMeasure(style, columns) }, key, columns)}</el.Box>
 )
 
@@ -1244,6 +1244,27 @@ const toolArgs = ({ tool: _tool, tool_use_id: _id, consent: _consent, ...args }:
 
 const drawTrialContent = async (_$: EngineInterface, name: string, _view: TrialView): Promise<RenderElement[]> => {
   throw new Error(`The ${name} trial has no draw function in drawTrialContent`)
+}
+
+type RefusedBlock = { block: Extract<Block, { kind: 'code' }>; refusal: Refusal; reply: string; key: string }
+
+const REFUSED_FOLD = 'refusedfold'
+
+const refusedFold = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, look: FoldedRefusal, refused: RefusedBlock, open: string[], columns: number, copy: CopyButton): RenderElement => {
+  const fold = folder($, el, open)
+  const toggle = fold(`refused:${refused.reply}`, 0, REFUSED_FOLD, { label: 'show', close: 'hide' })
+  const inner: Style = { ...style, noteKey: instanceKey(refused.reply), copyPart: 'refused' }
+  const full = () => renderBlocks(el, inner, [refused.block], columns, new Map([[0, { warning: handoffRejection(refused.refusal.problems) }]]), copy, fold)
+  return drawRefusedFold(el, style, look, refused.refusal, toggle, full, refused.key)
+}
+
+type HandoffAt = { i: number; columns: number; open: string[] | undefined; notes: ReplyNotes | undefined; copy: CopyButton }
+
+const handoffDrawn = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, block: Extract<Block, { kind: 'code' }>, card: HandoffCard, at: HandoffAt): DrawnBlock => {
+  const handoff = parseHandoff(block.lines)
+  const look = style.handoffRefused
+  if (handoff.ok || look === 'full' || at.open === undefined || at.notes === undefined) return drawnHandoff(el, style, handoff, card, `b${at.i}`, at.columns)
+  return { element: refusedFold($, el, style, look, { block, refusal: handoff, reply: at.notes.id, key: `b${at.i}` }, at.open, at.columns, at.copy) }
 }
 
 const FOLDS_KEPT = 200
@@ -1801,7 +1822,7 @@ const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
   if (style.handoff) {
     const card = handoffCard(buttons, detailsFold($, el, open), notes?.runs ?? {}, `${notes?.id ?? ''}:`, [], replyShell(notes), null)
     for (const [i, block] of blocks.entries()) {
-      if (block.kind === 'code' && isHandoffLang(block.lang) && !block.isOpen) drawn.set(i, drawnHandoff(el, style, block.lines, card, `b${i}`, columns - markerRoom(style)))
+      if (block.kind === 'code' && isHandoffLang(block.lang) && !block.isOpen) drawn.set(i, handoffDrawn($, el, style, block, card, { i, columns: columns - markerRoom(style), open, notes, copy }))
     }
   }
   if (style.drafts) {
@@ -2143,6 +2164,12 @@ const handoffSample = ($: EngineInterface, el: ReturnType<EngineInterface['ui'][
   return [<el.Box key={id}>{drawHandoff(el, drawnStyle, HANDOFF_SAMPLE, card, `setup-${value}`, columns)}</el.Box>]
 }
 
+const refusedSample = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, cards: CardState, value: string, id: string, columns: number): RenderElement[] => {
+  const blocks = parse(REFUSED_SAMPLE, { numbers: style.highlightNumbers, paths: style.highlightPaths })
+  const notes: ReplyNotes = { id: `setup:${value}`, press: false, wholeReply: blocks, runs: cards.runs, shell: { runs: {} } }
+  return [<el.Box key={id} flexDirection="column" rowGap={1}>{drawMarkdown($, el, { ...style, handoff: true }, blocks, columns, undefined, undefined, undefined, cards.open, notes)}</el.Box>]
+}
+
 const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, base: Style, options: PluginOptions, found: NonNullable<ReturnType<typeof findSetup>>, columns: number, cards: CardState): RenderElement[] => {
   const key = setupSteps(PRESET_NAMES)[found.at]!.key
   const md = (style: Style, text: string, id: string) => <el.Box key={id} flexDirection="column" rowGap={1}>{drawMarkdown($, el, style, parse(text, { numbers: style.highlightNumbers, paths: style.highlightPaths }), columns)}</el.Box>
@@ -2157,6 +2184,7 @@ const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['res
     sessionTint: (style, _, id) => talkSample(el, style, [SETUP_SESSION], id, columns),
     talkMessageColor: (style, _, id) => talkSample(el, style, [SETUP_AGENT, SETUP_SESSION], id, columns),
     handoffLayout: (style, value, id) => handoffSample($, el, style, options, cards, value, id, columns),
+    handoffRefused: (style, value, id) => refusedSample($, el, style, cards, value, id, columns),
     stepsTitle: (style, value, id) => stepsSample($, el, style, cards, value, id, columns, false),
     stepsProblem: (style, value, id) => stepsSample($, el, style, cards, value, id, columns, true),
     stepsMarkerWidth: (style, value, id) => stepsSample($, el, style, cards, value, id, columns, true),

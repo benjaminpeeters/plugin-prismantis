@@ -5,9 +5,9 @@ import type { CardEntry, CardTools, InputFix, Line } from './cards'
 import { FRAME, GAPS, SLASH, badgeWidthOf, cardFrame, claudeInputProblems, copyAllMark, drawEntry, drawFramed, entryWidth, paintPlaces, pinWidth, textRoom } from './cards'
 import type { Opened, Opening, Places, TerminalWhere, Where } from './places'
 import { ANY_TERMINAL, OPENS_SCHEMA, SHORT_LINE, WHERE_SCHEMA, anyTerminalProblems, isObject, noteOpening, oneLine, oneOf, openedFrom, openingOf, placeName, placeProblems, terminalWhere, trimmed, verbatim, whereOf } from './places'
-import type { CopyButton, DrawnBlock } from './render'
+import type { CopyButton, DrawnBlock, Fold } from './render'
 import { entryRuns } from './runs'
-import type { Style } from './theme'
+import type { FoldedRefusal, Style } from './theme'
 
 // A ```handoff block lists what the person runs themselves: CLAUDE: lines go in the Claude Code
 // prompt, CMD: lines in a terminal shell. Each entry's explanation follows as indented # lines,
@@ -27,7 +27,19 @@ type ToolEntry = { source: 'tool'; command: string; fields: EntryFields; opens?:
 
 export type HandoffEntry = BlockEntry | ToolEntry
 
-export type Handoff = { ok: true; entries: HandoffEntry[] } | { ok: false; problems: string[] }
+export type Some<T> = readonly [T, ...T[]]
+
+export const isSome = <T,>(list: readonly T[]): list is Some<T> => list.length > 0
+
+export type Handed = { ok: true; entries: HandoffEntry[] }
+
+type Refused = { ok: false; problems: Some<string> }
+
+export type Handoff = Handed | Refused
+
+export type Refusal = Refused & { heads: string[] }
+
+export type BlockHandoff = Handed | Refusal
 
 const ENTRY = /^(CLAUDE|CMD):\s*(.*)$/
 
@@ -53,13 +65,15 @@ const entryProblems = (e: BlockEntry & { block: boolean }): string[] => {
   return problems
 }
 
-export const parseHandoff = (lines: readonly string[]): Handoff => {
+export const parseHandoff = (lines: readonly string[]): BlockHandoff => {
   const entries: (BlockEntry & { block: boolean })[] = []
   const problems: string[] = []
+  const heads: string[] = []
   for (const [i, line] of lines.entries()) {
     const last = entries[entries.length - 1]
     const entry = ENTRY.exec(line)
     if (entry) {
+      heads.push(line.trim())
       const block = entry[2]!.trim() === '|'
       entries.push({ source: 'block', key: entry[1] as HandoffKey, command: block ? '' : entry[2]!.trim(), notes: [], block })
       continue
@@ -80,7 +94,7 @@ export const parseHandoff = (lines: readonly string[]): Handoff => {
   }
   problems.push(...entries.flatMap(entryProblems))
   if (!entries.length && !problems.length) problems.push('no CLAUDE: or CMD: entry')
-  return problems.length ? { ok: false, problems } : { ok: true, entries: entries.map(({ block: _, ...e }) => e) }
+  return isSome(problems) ? { ok: false, problems, heads } : { ok: true, entries: entries.map(({ block: _, ...e }) => e) }
 }
 
 const HANDOFF_TOOL_NAME = 'handoff'
@@ -208,10 +222,10 @@ export const toolHandoff = (input: unknown, earlier: Places | 'drawn'): Handoff 
   const firstAny = wheres.indexOf(ANY_TERMINAL)
   const again = anyTerminalProblems(i => `entries[${i}]`, wheres.map((where, i) => (i === firstAny ? undefined : where)), 'not a second command in the same unnamed tab')
   const problems = [...read.flatMap(r => (r.ok ? [] : r.problems)), ...again]
-  return problems.length ? { ok: false, problems } : { ok: true, entries: read.flatMap(r => (r.ok ? [r.entry] : [])) }
+  return isSome(problems) ? { ok: false, problems } : { ok: true, entries: read.flatMap(r => (r.ok ? [r.entry] : [])) }
 }
 
-export const handoffOpenings = (handoff: Extract<Handoff, { ok: true }>): Opening[] => handoff.entries.flatMap(e => (e.source === 'tool' && e.opens ? [e.opens] : []))
+export const handoffOpenings = (handoff: Handed): Opening[] => handoff.entries.flatMap(e => (e.source === 'tool' && e.opens ? [e.opens] : []))
 
 const isHandoff = (block: Block): block is Extract<Block, { kind: 'code' }> =>
   block.kind === 'code' && isHandoffLang(block.lang) && !block.isOpen
@@ -231,7 +245,37 @@ export const handoffLast = (blocks: Block[]): Block[] => {
 
 export const HANDOFF_FORMAT = 'the format is in plugin-display-hint, plugin/note.md'
 
-const handoffRejection = (problems: readonly string[]): string =>
+const problemCount = (n: number): string => `${n} problem${n === 1 ? '' : 's'}`
+
+const countLine = (refusal: Refusal): string => `✗ handoff block not drawn as a card · ${problemCount(refusal.problems.length)}`
+
+const refusedLine = (look: FoldedRefusal, refusal: Refusal): string => {
+  switch (look) {
+    case 'count':
+      return countLine(refusal)
+    case 'problem':
+      return `✗ ${refusal.problems[0]}`
+    case 'entries':
+      return refusal.heads.length ? `✗ not drawn as a card: ${refusal.heads.join(' · ')}` : countLine(refusal)
+  }
+}
+
+export const drawRefusedFold = (el: ElementTable, style: Style, look: FoldedRefusal, refusal: Refusal, fold: NonNullable<ReturnType<Fold>>, opened: () => RenderElement[], key: string): RenderElement => {
+  const { Box, Text } = el
+  return (
+    <Box key={key} flexDirection="column">
+      <Box key="line" flexDirection="row" columnGap={2}>
+        <Box key="text" flexShrink={1}>
+          <Text color={style.theme.codeFlag} wrap="truncate-end">{refusedLine(look, refusal)}</Text>
+        </Box>
+        {fold.element}
+      </Box>
+      {fold.folded ? null : <Box key="opened" flexDirection="column" rowGap={1}>{opened()}</Box>}
+    </Box>
+  )
+}
+
+export const handoffRejection = (problems: readonly string[]): string =>
   [...problems.map(problem => `✗ handoff: ${problem}`), `✗ handoff: not drawn as a card; ${HANDOFF_FORMAT}`].join('\n')
 
 const linesOf = (e: HandoffEntry): Line[] =>
@@ -254,7 +298,7 @@ export const explainPrompt = (command: string): string => `Before I run it, expl
 
 export type HandoffCard = CardTools & { copyAll: CopyButton; span?: number | undefined }
 
-export const drawHandoff = (el: ElementTable, style: Style, { entries }: Extract<Handoff, { ok: true }>, card: HandoffCard, key: string, columns: number): RenderElement => {
+export const drawHandoff = (el: ElementTable, style: Style, { entries }: Handed, card: HandoffCard, key: string, columns: number): RenderElement => {
   const { Box } = el
   const cards = entries.map(cardOf)
   const layout = style.handoffCard
@@ -287,7 +331,7 @@ export const drawHandoff = (el: ElementTable, style: Style, { entries }: Extract
 
 const SHELL_1 = placeName('Shell #1')
 
-export const HANDOFF_SAMPLE: Extract<Handoff, { ok: true }> = {
+export const HANDOFF_SAMPLE: Handed = {
   ok: true,
   entries: [
     {
@@ -308,7 +352,5 @@ export const HANDOFF_SAMPLE: Extract<Handoff, { ok: true }> = {
   ],
 }
 
-export const drawnHandoff = (el: ElementTable, style: Style, lines: readonly string[], card: HandoffCard, key: string, columns: number): DrawnBlock => {
-  const handoff = parseHandoff(lines)
-  return handoff.ok ? { element: drawHandoff(el, style, handoff, card, key, columns) } : { warning: handoffRejection(handoff.problems) }
-}
+export const drawnHandoff = (el: ElementTable, style: Style, handoff: BlockHandoff, card: HandoffCard, key: string, columns: number): DrawnBlock =>
+  handoff.ok ? { element: drawHandoff(el, style, handoff, card, key, columns) } : { warning: handoffRejection(handoff.problems) }

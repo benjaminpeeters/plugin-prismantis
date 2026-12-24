@@ -124,7 +124,7 @@ const drawnProblems = async ($: Engine, text: string): Promise<string[]> => {
   return [...new Set(rows)].map(row => row.slice('✗ handoff: '.length))
 }
 
-test('the reminder names the problems the drawing shows, line numbers included, for several blocks and an empty one', async $ => {
+test('the reminder names the problems the full drawing shows, line numbers included, for several blocks and an empty one', { options: { handoffRefused: 'full' } }, async $ => {
   const two = ['First:', '```handoff', 'CMD: ls', '  # lists', '```', 'Then:', '```handoff', 'CLAUDE: /compact', '  # frees context', 'stray text', 'CLAUDE: ! open x.pdf', '  # opens it', '```'].join('\n')
   const read = scanReply(two).problems
   expect(read).toEqual([

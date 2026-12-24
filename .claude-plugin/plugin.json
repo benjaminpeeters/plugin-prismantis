@@ -503,7 +503,7 @@
     "handoff": {
       "type": "boolean",
       "title": "Hand-off cards",
-      "description": "Draw what Claude hands you to run as cards: the handoff tool's card where Claude calls it, and ```handoff blocks (CLAUDE: and CMD: entries) as one card at the end of the reply. Entries keep the order written, each with a copy icon and a ? that asks Claude to explain it; a one-line slash command for this session also gets a ▷ that runs it. A block with any problem is not drawn as a card: it stays code, under a red line per problem and one naming where the format is. A reply that names a slash command of this session outside a card (in its text, inline code or at the start of a code line), and did not hand it over in the same turn (through the handoff tool, a claude step of the steps tool or a CLAUDE: entry of a ```handoff block), gets one prismantis prompt asking Claude to hand it over or say it was only mentioned; the reply to that prompt is not checked. Off registers no handoff tool, leaves the blocks as code and checks nothing.",
+      "description": "Draw what Claude hands you to run as cards: the handoff tool's card where Claude calls it, and ```handoff blocks (CLAUDE: and CMD: entries) as one card at the end of the reply. Entries keep the order written, each with a copy icon and a ? that asks Claude to explain it; a one-line slash command for this session also gets a ▷ that runs it. A block with any problem is not drawn as a card: handoffRefused sets how it draws instead. A reply that names a slash command of this session outside a card (in its text, inline code or at the start of a code line), and did not hand it over in the same turn (through the handoff tool, a claude step of the steps tool or a CLAUDE: entry of a ```handoff block), gets one prismantis prompt asking Claude to hand it over or say it was only mentioned; the reply to that prompt is not checked. Off registers no handoff tool, leaves the blocks as code and checks nothing.",
       "default": true
     },
     "handoffLayout": {
@@ -539,6 +539,18 @@
       "title": "Fold long hand-off commands",
       "description": "A command in a hand-off card that runs past this many screen lines, a long line counting the lines it wraps to, shows its first lines ending in … and a show full command button that opens it (fork). Copy, run and copy all always take the whole command. A whole number from 1 to 1000; empty never folds; an invalid value stops prismantis loading, with this option named.",
       "default": "4"
+    },
+    "handoffRefused": {
+      "type": "string",
+      "title": "Refused hand-off blocks",
+      "description": "How a ```handoff block with a problem draws in a reply, since it is not drawn as a card (fork). count: one red line, handoff block not drawn as a card · N problems. problem: one red line holding the first problem, cut at the edge. entries: one red line naming the CLAUDE: and CMD: lines of the block, or the count line when it has none. Each of these has a show button that opens the full drawing under it and closes it again, per reply. full: always the full drawing, a red line per problem, one naming where the format is, then the block as code.",
+      "default": "count",
+      "options": [
+        "count",
+        "full",
+        "problem",
+        "entries"
+      ]
     },
     "steps": {
       "type": "boolean",
