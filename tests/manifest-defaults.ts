@@ -77,6 +77,8 @@ export const DEFAULTS: PluginOptions = {
   handoffPrompt: true,
   handoffHighlight: true,
   handoffFold: "4",
+  handoffReminder: "inline",
+  handoffReminderFold: "disclosure",
   handoffRefused: "count",
   steps: true,
   stepsTitle: "strip",

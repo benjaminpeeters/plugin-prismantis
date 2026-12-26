@@ -1,5 +1,6 @@
 import { atom, read, update } from 'claude-code'
-import type { CommandRunInput, CommandRunResult, EngineInterface, PluginOptions, PromptFillArgs, PromptOrigin, PromptSubmitInput, Register, RenderElement, RenderSurface, SessionMessage, TurnCompleteInput, TurnStepToolUse } from 'claude-code'
+import type { HookStream, TurnStepChunk, TurnStepInput, TurnStepResult } from 'claude-code'
+import type { CommandRunInput, CommandRunResult, EngineInterface, PluginOptions, PromptFillArgs, PromptOrigin, PromptSubmitInput, PromptSubmitResult, Register, RenderElement, RenderSurface, SessionMessage, TurnCompleteInput, TurnStepToolUse } from 'claude-code'
 
 import { clockText, promptKey, sentAt, withRecord, withReply } from './clock'
 import type { Formula } from './latex'
@@ -20,7 +21,9 @@ import { DRAFT_IN_BOX, FILLS_KEPT, filledMark, isOwnCommand, ownCommands, pendin
 import type { Handed, HandoffCard, Refusal } from './handoff'
 import { HANDOFF_SAMPLE, HANDOFF_TOOL, drawHandoff, drawRefusedFold, drawnHandoff, explainPrompt, handoffRejection, handoffLast, handoffOpenings, handoffToolSpec, isHandoffLang, parseHandoff, toolHandoff } from './handoff'
 import type { HandedOver, Reminder } from './handoff-check'
-import { handedCommands, handoffReminder, reminderOf, reminderTopic, scanReply, unhanded, withHanded } from './handoff-check'
+import type { ReminderToggle, ReminderWords } from './reminder'
+import { NEXT_NOTE, REMINDER_MARK, REMIND_RESULT, REMIND_TOOL, REMIND_TOOL_SPEC, drawPromptStandIn, drawReminderFold, readReminderRow, readRemindInput, remindCallId, reminderWords } from './reminder'
+import { handedCommands, reminderOf, scanReply, unhanded, withHanded } from './handoff-check'
 import type { BackgroundShellRun, MarkedFace, ShellAction, ShellButton, ShellTools } from './runs'
 import { RUN_CLOSE_TEXT, drawLiveRun, heldText, heldTool, liveChrome, liveRunLines, moveButtons, moveFace } from './runs'
 import type { Afterwards, Launcher, PanePlan, TerminalRunner } from './shell'
@@ -151,8 +154,10 @@ const sent = atom({ plugin: 'prismantis', key: 'sent' } as const, [])
 const replies = atom({ plugin: 'prismantis', key: 'replies' } as const, [])
 const turnSteps = atom({ plugin: 'prismantis', key: 'turnSteps' } as const, {} as Record<string, true>)
 const handedOver = atom({ plugin: 'prismantis', key: 'handedOver' } as const, {} as HandedOver)
-const reminderPending = atom({ plugin: 'prismantis', key: 'reminderPending' } as const, [] as string[])
+const reminderPrompts = atom({ plugin: 'prismantis', key: 'reminderPrompts' } as const, [] as string[])
 const reminderTurns = atom({ plugin: 'prismantis', key: 'reminderTurns' } as const, [] as string[])
+const reminderContext = atom({ plugin: 'prismantis', key: 'reminderContext' } as const, [] as string[])
+const carryingPrompt = atom({ plugin: 'prismantis', key: 'carryingPrompt' } as const, null as string | null)
 const turnWindow = atom({ plugin: 'prismantis', key: 'turnWindow' } as const, null as TurnWindow | null)
 const setupAt = atom({ plugin: 'prismantis', key: 'setupAt' } as const, 0)
 const setupFocus = atom({ plugin: 'prismantis', key: 'setupFocus' } as const, '')
@@ -1267,6 +1272,16 @@ const handoffDrawn = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
   return { element: refusedFold($, el, style, look, { block, refusal: handoff, reply: at.notes.id, key: `b${at.i}` }, at.open, at.columns, at.copy) }
 }
 
+const reminderToggle = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, open: string[], id: string, key: string): ReminderToggle => {
+  const toggle = folder($, el, open)(id, 0, key, { label: 'show the instructions prismantis sent Claude', close: 'fold the instructions', whole: true, face: folded => <el.Text dimColor>{folded ? '▸ show' : '▾ hide'}</el.Text> })
+  const around = toggle.around
+  if (around === undefined) throw new Error(`The fold ${id} was asked for a whole-row toggle and has none`)
+  return { folded: toggle.folded, button: toggle.element, around: row => around(row, { dimColor: false }) }
+}
+
+const reminderLine = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, words: ReminderWords, e: { requestId: string; viewport?: { columns?: number | undefined } }): Promise<RenderElement> =>
+  drawReminderFold(el, style, words, reminderToggle($, el, await read($, unfolded), `reminder:${e.requestId}`, 'reminder.fold'), { key: 'reminder', columns: columnsOf(e.viewport) })
+
 const FOLDS_KEPT = 200
 
 const notesFoldsOf = async ($: EngineInterface): Promise<Folds> => {
@@ -1646,27 +1661,104 @@ const withoutOne = (list: readonly string[], item: string): string[] => {
   return at < 0 ? [...list] : [...list.slice(0, at), ...list.slice(at + 1)]
 }
 
+const markReminded = async ($: EngineInterface, turnId: string): Promise<void> => {
+  await update($, reminderTurns, ids => [...ids, turnId])
+}
+
 const openTurnMarks = async ($: EngineInterface, style: Style, turn: { turnId: string; text: string; agentId?: string | undefined }): Promise<void> => {
   if (!style.handoff || turn.agentId !== undefined) return
   const stale = Object.keys(await read($, handedOver)).filter(id => id !== turn.turnId)
   if (stale.length) await update($, handedOver, kept => Object.fromEntries(Object.entries(kept).filter(([id]) => id === turn.turnId)))
-  const sent = (await read($, reminderPending)).find(reminder => turn.text.includes(reminder))
+  if ((await read($, carryingPrompt)) === turn.text) {
+    await update($, carryingPrompt, () => null)
+    return markReminded($, turn.turnId)
+  }
+  const sent = (await read($, reminderPrompts)).find(reminder => turn.text.includes(reminder))
   if (sent === undefined) return
-  await update($, reminderPending, pending => withoutOne(pending, sent))
-  await update($, reminderTurns, ids => [...ids, turn.turnId])
+  await update($, reminderPrompts, prompts => withoutOne(prompts, sent))
+  await markReminded($, turn.turnId)
 }
 
-const sendReminder = async ($: EngineInterface, reminder: Reminder): Promise<void> => {
-  const text = handoffReminder(reminder)
-  await update($, reminderPending, pending => [...pending, text])
-  const failed = async (reason: string) => {
-    await update($, reminderPending, pending => withoutOne(pending, text))
-    $.ui.toast(`prismantis: could not remind Claude to ${reminderTopic(reminder)}: ${reason}`)
+const appendReminderRow = async ($: EngineInterface, words: ReminderWords): Promise<void> => {
+  const kept = await $.session.append({ message: { type: 'system', name: 'prismantis.reminder', content: [{ type: 'text', text: words.words }], data: { topic: words.topic } } })
+  if (kept.deny !== undefined) throw new Error(`prismantis: the reminder to Claude was not kept in the session: ${kept.deny}`)
+}
+
+const carriesReminder = (e: PromptSubmitInput): boolean => e.origin.kind === 'composer' && e.command === undefined && e.turnId === undefined
+
+const submitCarrying = async ($: EngineInterface, e: PromptSubmitInput, submit: (words: readonly string[]) => Promise<PromptSubmitResult>): Promise<PromptSubmitResult> => {
+  const waiting = carriesReminder(e) ? await read($, reminderContext) : []
+  if (!waiting.length) return submit([])
+  await update($, carryingPrompt, () => e.text)
+  const submitted = await submit(waiting).finally(() => update($, carryingPrompt, () => null))
+  if (submitted.drop === undefined) await update($, reminderContext, list => list.slice(waiting.length))
+  return submitted
+}
+
+const sendReminder = async ($: EngineInterface, style: Style, reminder: Reminder): Promise<void> => {
+  const words = reminderWords(reminder)
+  if (style.handoffReminder === 'inline') {
+    $.ui.toast(`prismantis: the reminder to ${words.topic} goes inside Claude's reply with handoffReminder inline, and that reply ended without it, so it was not sent`)
+    return
   }
-  void $.prompt.submit({ text }).then(
+  if (style.handoffReminder === 'next') {
+    await appendReminderRow($, words)
+    await update($, reminderContext, list => [...list, words.words])
+    return
+  }
+  await update($, reminderPrompts, prompts => [...prompts, words.words])
+  const failed = async (reason: string) => {
+    await update($, reminderPrompts, prompts => withoutOne(prompts, words.words))
+    $.ui.toast(`prismantis: could not remind Claude to ${words.topic}: ${reason}`)
+  }
+  void $.prompt.submit({ text: words.words }).then(
     result => (result.drop === undefined ? undefined : failed(result.drop)),
     (err: unknown) => failed(reasonOf(err)),
   )
+}
+
+const replyReminder = async ($: EngineInterface, text: string, handed: readonly string[]): Promise<Reminder | undefined> => {
+  const reply = scanReply(text)
+  const missed = reply.named.length ? unhanded(reply.named, await $.command.list(), [...handed, ...reply.handed]) : []
+  return reminderOf(missed, reply.problems)
+}
+
+const stepReminder = async ($: EngineInterface, turnId: string, text: string): Promise<Reminder | undefined> => {
+  if ((await read($, reminderTurns)).includes(turnId)) return undefined
+  return replyReminder($, text, (await read($, handedOver))[turnId] ?? [])
+}
+
+const withCall = (result: TurnStepResult, called: TurnStepToolUse | undefined): TurnStepResult => (called === undefined ? result : { ...result, toolUses: [...result.toolUses, called], stopReason: 'tool_use' })
+
+const chunkIndex = (chunk: TurnStepChunk): number => ('index' in chunk && typeof chunk.index === 'number' ? chunk.index : -1)
+
+const endingStop = (chunk: TurnStepChunk): Extract<TurnStepChunk, { kind: 'stop' }> | undefined => (chunk.kind === 'stop' && chunk.stopReason === 'end_turn' ? chunk : undefined)
+
+async function* remindStep($: EngineInterface, style: Style, e: TurnStepInput, next: (e: TurnStepInput) => HookStream<TurnStepChunk, TurnStepResult>): AsyncGenerator<TurnStepChunk, TurnStepResult> {
+  if (!style.handoff || e.agentId !== undefined || style.handoffReminder !== 'inline') return yield* next(e)
+  const stream = next(e)
+  let text = ''
+  let top = -1
+  let called: TurnStepToolUse | undefined
+  for (;;) {
+    const pulled = await stream.next()
+    if (pulled.done) return withCall(pulled.value, called)
+    const chunk = pulled.value
+    top = Math.max(top, chunkIndex(chunk))
+    if (chunk.kind === 'text') text += chunk.text
+    const stop = endingStop(chunk)
+    const reminder = stop === undefined ? undefined : await stepReminder($, e.turnId, text)
+    if (stop === undefined || reminder === undefined) {
+      yield chunk
+      continue
+    }
+    const input = reminderWords(reminder)
+    called = { name: REMIND_TOOL, input }
+    await markReminded($, e.turnId)
+    yield { kind: 'tool', index: top + 1, id: remindCallId(e.turnId, e.index), name: REMIND_TOOL }
+    yield { kind: 'input', index: top + 1, json: JSON.stringify(input) }
+    yield { ...stop, stopReason: 'tool_use' }
+  }
 }
 
 const takeTurnMarks = async ($: EngineInterface, turnId: string): Promise<{ handed: string[]; reminded: boolean }> => {
@@ -1681,10 +1773,8 @@ const checkHandedOver = async ($: EngineInterface, style: Style, turn: EndedTurn
   if (!style.handoff || turn.agentId !== undefined) return
   const { handed, reminded } = await takeTurnMarks($, turn.turnId)
   if (reminded || turn.reason !== 'answer') return
-  const reply = scanReply(turn.answer)
-  const missed = reply.named.length ? unhanded(reply.named, await $.command.list(), [...handed, ...reply.handed]) : []
-  const reminder = reminderOf(missed, reply.problems)
-  if (reminder) await sendReminder($, reminder)
+  const reminder = await replyReminder($, turn.answer, handed)
+  if (reminder) await sendReminder($, style, reminder)
 }
 
 const settleTurn = async ($: EngineInterface, style: Style, markOnly: Map<string, boolean>, turn: { turnId: string; agentId?: string | undefined }): Promise<void> => {
@@ -2170,6 +2260,20 @@ const refusedSample = ($: EngineInterface, el: ReturnType<EngineInterface['ui'][
   return [<el.Box key={id} flexDirection="column" rowGap={1}>{drawMarkdown($, el, { ...style, handoff: true }, blocks, columns, undefined, undefined, undefined, cards.open, notes)}</el.Box>]
 }
 
+const sampleReminder = (): ReminderWords => {
+  const reminder = reminderOf([], scanReply(REFUSED_SAMPLE).problems)
+  if (reminder === undefined) throw new Error('The setup sample of a refused hand-off block draws no reminder')
+  return reminderWords(reminder)
+}
+
+const reminderSample = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, cards: CardState, id: string, columns: number): RenderElement[] => {
+  const words = sampleReminder()
+  if (style.handoffReminder === 'prompt') return [<el.Box key={id}>{drawPromptStandIn(el, words.words)}</el.Box>]
+  const look = `${style.handoffReminder}-${style.handoffReminderFold}`
+  const fold = drawReminderFold(el, style, words, reminderToggle($, el, cards.open, `setup:reminder:${look}`, `setup-reminder-${look}`), { key: 'fold', columns })
+  return [<el.Box key={id} flexDirection="column">{fold}{style.handoffReminder === 'next' ? <el.Text key="next" dimColor>{NEXT_NOTE}</el.Text> : null}</el.Box>]
+}
+
 const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, base: Style, options: PluginOptions, found: NonNullable<ReturnType<typeof findSetup>>, columns: number, cards: CardState): RenderElement[] => {
   const key = setupSteps(PRESET_NAMES)[found.at]!.key
   const md = (style: Style, text: string, id: string) => <el.Box key={id} flexDirection="column" rowGap={1}>{drawMarkdown($, el, style, parse(text, { numbers: style.highlightNumbers, paths: style.highlightPaths }), columns)}</el.Box>
@@ -2185,6 +2289,8 @@ const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['res
     talkMessageColor: (style, _, id) => talkSample(el, style, [SETUP_AGENT, SETUP_SESSION], id, columns),
     handoffLayout: (style, value, id) => handoffSample($, el, style, options, cards, value, id, columns),
     handoffRefused: (style, value, id) => refusedSample($, el, style, cards, value, id, columns),
+    handoffReminder: (style, _, id) => reminderSample($, el, style, cards, id, columns),
+    handoffReminderFold: (style, _, id) => reminderSample($, el, { ...style, handoffReminder: 'inline' }, cards, id, columns),
     stepsTitle: (style, value, id) => stepsSample($, el, style, cards, value, id, columns, false),
     stepsProblem: (style, value, id) => stepsSample($, el, style, cards, value, id, columns, true),
     stepsMarkerWidth: (style, value, id) => stepsSample($, el, style, cards, value, id, columns, true),
@@ -2540,6 +2646,15 @@ export const register: Register = (on, options) => {
     return <el.Box paddingLeft={CARD_INDENT}><el.Text dimColor wrap="wrap">{`✓ retired from the band: ${parsed.resolve.item} · ${parsed.resolve.reason}`}</el.Text></el.Box>
   })
   hideResult(RESOLVE_TOOL)
+  hideResult(REMIND_TOOL)
+  on('tool.call', { tool: REMIND_TOOL }, async () => ({ result: REMIND_RESULT }))
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+    if (e.props.tool !== REMIND_TOOL) return next(e)
+    const el = $.ui.resolve(e)
+    const words = readRemindInput(e.props.input)
+    if (words === undefined) return <el.Text color={style.theme.accent}>{REMINDER_MARK}</el.Text>
+    return reminderLine($, el, style, words, e)
+  })
   on('tool.call', { tool: RESOLVE_TOOL }, async ($, e) => resolveItem($, style, toolArgs(e)))
   on('tool.call', { tool: ANSWER_TOOL }, async ($, e) => {
     const parsed = toolAnswer(toolArgs(e))
@@ -2663,7 +2778,7 @@ export const register: Register = (on, options) => {
     const continues = markOnly.get(e.turnId) === true
     const key = stepKey(e.turnId, e.index)
     if (continues) await update($, openSteps, list => [...list, key])
-    const step = yield* next(e)
+    const step = yield* remindStep($, style, e, next)
     if (style.handoff && e.agentId === undefined) await noteHanded($, e.turnId, step.toolUses)
     const text = step.answer.trim()
     if (continues) await update($, openSteps, list => list.filter(open => open !== key))
@@ -2684,6 +2799,7 @@ export const register: Register = (on, options) => {
     await settleOrphans($, style)
     await registerTool($, ANSWER_TOOL_SPEC, ANSWER_TOOL, 'answer marks')
     await registerTool($, RESOLVE_TOOL_SPEC, RESOLVE_TOOL, 'retired band items')
+    if (style.handoff && style.handoffReminder === 'inline') await registerTool($, REMIND_TOOL_SPEC, REMIND_TOOL, 'reminders')
     const started = await next(e)
     await readFlow($, style)
     await readPlaces($, style)
@@ -2806,9 +2922,14 @@ export const register: Register = (on, options) => {
     terminal = await probe($, style, probes)
     const hinted = takesHint(e.origin)
     if (hinted && style.diagramHints) void latexEngine($, latex)
-    const submitted = await next(withContext(e, hinted ? [...hintsFor(style, latex, prompts++), ...notes] : notes))
+    const own = hinted ? [...hintsFor(style, latex, prompts++), ...notes] : notes
+    const submitted = await submitCarrying($, e, words => next(withContext(e, [...own, ...words])))
     await findOpen($, style)
     return submitted
+  })
+
+  on('ui.render', { plugin: 'prismantis', component: 'reminder' }, async ($, e) => {
+    return reminderLine($, $.ui.resolve(e), style, readReminderRow(e.props), e)
   })
 
   on('session.receive', async ($, e, next) => {

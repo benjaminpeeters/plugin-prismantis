@@ -335,7 +335,7 @@ for (const steps of [true, false]) {
     on('session.messages', () => ({ value: [] }))
     on('session.start', () => ({ cwd: '/tmp' }))
     await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
-    expect(registered.map(r => r.name)).toEqual(steps ? ['handoff', 'steps', 'answer', 'resolve'] : ['handoff', 'answer', 'resolve'])
+    expect(registered.map(r => r.name)).toEqual(steps ? ['handoff', 'steps', 'answer', 'resolve', 'remind'] : ['handoff', 'answer', 'resolve', 'remind'])
     expect(registered[0]!.description.includes(STEPS_SENTENCE)).toBe(steps)
     expect(handoffToolSpec({ steps }).description.includes(STEPS_SENTENCE)).toBe(steps)
   })

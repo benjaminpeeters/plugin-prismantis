@@ -540,6 +540,28 @@
       "description": "A command in a hand-off card that runs past this many screen lines, a long line counting the lines it wraps to, shows its first lines ending in … and a show full command button that opens it (fork). Copy, run and copy all always take the whole command. A whole number from 1 to 1000; empty never folds; an invalid value stops prismantis loading, with this option named.",
       "default": "4"
     },
+    "handoffReminder": {
+      "type": "string",
+      "title": "Hand-off reminders",
+      "description": "Where prismantis puts its reminder when a reply ends with a ```handoff block it could not draw as a card, or names a slash command instead of handing it over (fork). inline: one folded line, the ◈ mark and prismantis reminder, under the reply; prismantis adds a call to its own remind tool at the end of the reply, so Claude reads the instructions and fixes its reply in the same turn, with no prompt row. next: the same folded line, and no extra turn: Claude reads the instructions beside your next message and fixes it then. prompt: prismantis sends the whole reminder as a prompt in its own name, which Claude Code draws as its row Prompt from the prismantis plugin, never folded. The line opens to the exact words Claude got; handoffReminderFold sets its look.",
+      "default": "inline",
+      "options": [
+        "inline",
+        "next",
+        "prompt"
+      ]
+    },
+    "handoffReminderFold": {
+      "type": "string",
+      "title": "Hand-off reminder fold",
+      "description": "How the folded reminder line looks with handoffReminder inline or next (fork). disclosure: ◈ ▸ prismantis reminder: fix its handoff block, and a click anywhere on it opens the instructions under it (▾ folds them). button: ◈ prismantis reminder to Claude with a ▸ show button that opens them (▾ hide). preview: ◈ ▸ and the start of the instructions themselves, cut at the edge; a click opens all of them (▾ folds them).",
+      "default": "disclosure",
+      "options": [
+        "disclosure",
+        "button",
+        "preview"
+      ]
+    },
     "handoffRefused": {
       "type": "string",
       "title": "Refused hand-off blocks",

@@ -21,6 +21,14 @@ export type HandoffRefused = (typeof HANDOFF_REFUSED)[number]
 
 export type FoldedRefusal = Exclude<HandoffRefused, 'full'>
 
+export const HANDOFF_REMINDERS = ['inline', 'next', 'prompt'] as const
+
+export type HandoffReminder = (typeof HANDOFF_REMINDERS)[number]
+
+export const HANDOFF_REMINDER_FOLDS = ['disclosure', 'button', 'preview'] as const
+
+export type HandoffReminderFold = (typeof HANDOFF_REMINDER_FOLDS)[number]
+
 export const STEPS_TITLES = ['strip', 'tint', 'rule'] as const
 
 export type StepsTitle = (typeof STEPS_TITLES)[number]
@@ -182,6 +190,8 @@ export type Style = {
   handoffBand: boolean
   handoffFold: number | null
   handoffRefused: HandoffRefused
+  handoffReminder: HandoffReminder
+  handoffReminderFold: HandoffReminderFold
   steps: boolean
   stepsTitle: StepsTitle
   stepsProblem: StepsProblem
@@ -232,7 +242,7 @@ export const RANDOM_THEMES: readonly string[] = PRESET_NAMES.filter(t => !/latte
 
 export const FORK_OPTIONS = [
   'diffWidth', 'diffFold', 'diffTint', 'diffWordTint', 'proseCap', 'toolWidth', 'diffToggle', 'stepMark', 'editErrors', 'editRow', 'createdStyle',
-  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'handoffRefused', 'handoffRunPane', 'handoffRunTab', 'handoffRunWindow', 'handoffRunBackground', 'handoffRunCommand', 'handoffRunName', 'handoffRunLook', 'handoffRunFrameShape', 'handoffRunFrameColor', 'handoffRunFill', 'handoffRunNumbers', 'handoffRunStatus', 'handoffRunLine', 'handoffRunPlaceMark', 'handoffRunMore', 'handoffRunMoves', 'handoffRunMoveGlyphs', 'handoffRunMoveWords', 'handoffRunClick', 'handoffRunPaneClose', 'handoffRunFailed', 'steps', 'stepsTitle', 'stepsProblem', 'stepsMarkerWidth', 'openItemsTime', 'placeStyle', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
+  'diffBorder', 'diffPath', 'compaction', 'handoff', 'handoffLayout', 'handoffPrompt', 'handoffHighlight', 'handoffBand', 'handoffFold', 'handoffRefused', 'handoffReminder', 'handoffReminderFold', 'handoffRunPane', 'handoffRunTab', 'handoffRunWindow', 'handoffRunBackground', 'handoffRunCommand', 'handoffRunName', 'handoffRunLook', 'handoffRunFrameShape', 'handoffRunFrameColor', 'handoffRunFill', 'handoffRunNumbers', 'handoffRunStatus', 'handoffRunLine', 'handoffRunPlaceMark', 'handoffRunMore', 'handoffRunMoves', 'handoffRunMoveGlyphs', 'handoffRunMoveWords', 'handoffRunClick', 'handoffRunPaneClose', 'handoffRunFailed', 'steps', 'stepsTitle', 'stepsProblem', 'stepsMarkerWidth', 'openItemsTime', 'placeStyle', 'drafts', 'copyIcon', 'replyIcon', 'thinkingIcon', 'toolIcon', 'askIcon', 'askAlign', 'agentAlign', 'agentIcon', 'agentTint', 'agentReplyIcon', 'sessionAlign', 'sessionIcon', 'sessionReplyIcon', 'sessionTint', 'talkPreview', 'talkMessageColor', 'runIcon', 'explainIcon', 'toolResults', 'promptFold', 'replyFold', 'replyFoldTail', 'renderLog', 'turnWord', 'replyCopy',
   'releaseNotes', 'notesTerms', 'notesHidden', 'notesPlatforms', 'notesCommandColor', 'notesKind', 'notesTagStyle', 'notesAdded', 'notesSmallTags', 'notesPlatformMark', 'notesWidth', 'notesAsk',
 ] as const
 
@@ -478,6 +488,8 @@ export const resolveStyle = (options: PluginOptions): Style => {
     handoffBand: flag(options, 'handoffBand'),
     handoffFold: foldLines(options, 'handoffFold'),
     handoffRefused: choice(options, 'handoffRefused', HANDOFF_REFUSED),
+    handoffReminder: choice(options, 'handoffReminder', HANDOFF_REMINDERS),
+    handoffReminderFold: choice(options, 'handoffReminderFold', HANDOFF_REMINDER_FOLDS),
     steps: flag(options, 'steps'),
     stepsTitle: choice(options, 'stepsTitle', STEPS_TITLES),
     stepsProblem: choice(options, 'stepsProblem', STEPS_PROBLEMS),

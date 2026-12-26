@@ -180,21 +180,21 @@ const turn = async ($: Engine, turnId: string, text: string, answer: string, opt
   await $.turn.complete({ answer, durationMs: 1000, isAborted: reason === 'aborted', turnId, reason, ...agent })
 }
 
-test('a reply naming /compact in prose sends one prismantis reminder naming it', async ($, on) => {
+test('a reply naming /compact in prose sends one prismantis reminder naming it', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { prompts, settle } = await start($, on)
   await turn($, 't1', 'commit it', 'Committed. This is a good point for /compact.')
   await settle()
   expect(prompts).toEqual([handoffReminder({ names: ['compact'], problems: [] })])
 })
 
-test('a reply naming a command in inline code sends the reminder', async ($, on) => {
+test('a reply naming a command in inline code sends the reminder', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { prompts, settle } = await start($, on)
   await turn($, 't1', 'what next?', 'Run `/reload-plugins` to load it.')
   await settle()
   expect(prompts).toEqual([handoffReminder({ names: ['reload-plugins'], problems: [] })])
 })
 
-test('a path, an unknown /word and a command handed over in a ```handoff block send nothing', async ($, on) => {
+test('a path, an unknown /word and a command handed over in a ```handoff block send nothing', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { prompts, settle } = await start($, on)
   await turn($, 't1', 'where?', 'It wrote /tmp/claude/tests/out.txt.')
   await turn($, 't2', 'and?', 'Try /frobnicate.')
@@ -203,7 +203,7 @@ test('a path, an unknown /word and a command handed over in a ```handoff block s
   expect(prompts).toEqual([])
 })
 
-test('a command handed over through the handoff tool in the same turn sends nothing', async ($, on) => {
+test('a command handed over through the handoff tool in the same turn sends nothing', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const card = { entries: [{ kind: 'claude', where: 'here', command: '/compact keep the plan', purpose: 'Frees context' }] }
   const { prompts, settle } = await start($, on, [{ answer: 'Here:', toolUses: [{ name: HANDOFF_TOOL, input: card }] }, { answer: 'The /compact card is above.', toolUses: [] }])
   await turn($, 't1', 'next?', 'The /compact card is above.', { steps: 2 })
@@ -211,7 +211,7 @@ test('a command handed over through the handoff tool in the same turn sends noth
   expect(prompts).toEqual([])
 })
 
-test('a command handed over in an earlier turn does not count for a later one', async ($, on) => {
+test('a command handed over in an earlier turn does not count for a later one', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const card = { entries: [{ kind: 'claude', where: 'here', command: '/compact', purpose: 'Frees context' }] }
   const { prompts, settle } = await start($, on, [{ answer: '', toolUses: [{ name: HANDOFF_TOOL, input: card }] }])
   await turn($, 't1', 'next?', 'Card above.', { steps: 1 })
@@ -220,7 +220,7 @@ test('a command handed over in an earlier turn does not count for a later one', 
   expect(prompts).toEqual([handoffReminder({ names: ['compact'], problems: [] })])
 })
 
-test('the turn the reminder starts never sends another, even when it names the command again', async ($, on) => {
+test('the turn the reminder starts never sends another, even when it names the command again', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { prompts, settle } = await start($, on)
   await turn($, 't1', 'commit it', 'Committed. Time for /compact.')
   await settle()
@@ -233,14 +233,14 @@ test('the turn the reminder starts never sends another, even when it names the c
   expect(prompts.length).toBe(2)
 })
 
-test('a prompt the user pastes with the reminder\'s words in it, no reminder sent, is checked like any other', async ($, on) => {
+test('a prompt the user pastes with the reminder\'s words in it, no reminder sent, is checked like any other', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { prompts, settle } = await start($, on)
   await turn($, 't1', handoffReminder({ names: ['compact'], problems: [] }), 'Run /compact when you are ready.')
   await settle()
   expect(prompts).toEqual([handoffReminder({ names: ['compact'], problems: [] })])
 })
 
-test('a prompt the user queued before the reminder ran is checked, and the reminder\'s turn after it is still exempt', async ($, on) => {
+test('a prompt the user queued before the reminder ran is checked, and the reminder\'s turn after it is still exempt', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { prompts, settle } = await start($, on)
   await turn($, 't1', 'commit it', 'Committed. Time for /compact.')
   await settle()
@@ -256,7 +256,7 @@ test('a prompt the user queued before the reminder ran is checked, and the remin
   expect(prompts.length).toBe(3)
 })
 
-test('a reminder still waiting does not exempt a prompt carrying another reminder\'s words', async ($, on) => {
+test('a reminder still waiting does not exempt a prompt carrying another reminder\'s words', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { prompts, settle } = await start($, on)
   await turn($, 't1', 'commit it', 'Committed. Time for /compact.')
   await settle()
@@ -265,7 +265,7 @@ test('a reminder still waiting does not exempt a prompt carrying another reminde
   expect(prompts).toEqual([handoffReminder({ names: ['compact'], problems: [] }), handoffReminder({ names: ['compact'], problems: [] })])
 })
 
-test('a reminder that could not be sent leaves the next turn checked', async ($, on) => {
+test('a reminder that could not be sent leaves the next turn checked', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { prompts, toasts, settle } = await start($, on, [], true)
   await turn($, 't1', 'commit it', 'Committed. Time for /compact.')
   await settle()
@@ -275,14 +275,14 @@ test('a reminder that could not be sent leaves the next turn checked', async ($,
   expect(prompts).toEqual([handoffReminder({ names: ['compact'], problems: [] }), handoffReminder({ names: ['compact'], problems: [] })])
 })
 
-test('an interrupted turn sends nothing', async ($, on) => {
+test('an interrupted turn sends nothing', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { prompts, settle } = await start($, on)
   await turn($, 't1', 'commit it', 'Committed. Time for /compact', { reason: 'aborted' })
   await settle()
   expect(prompts).toEqual([])
 })
 
-test('a subagent\'s turn sends nothing', async ($, on) => {
+test('a subagent\'s turn sends nothing', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { prompts, settle } = await start($, on)
   await turn($, 'a1', 'look', 'Tell the user to run /compact.', { agentId: 'helper' })
   await settle()
@@ -300,7 +300,7 @@ const PAPER = ['Open the paper:', block('CLAUDE: ! xdg-open /home/me/papers/a-lo
 
 const PAPER_PROBLEM = 'CLAUDE: ! xdg-open /home/me/papers/a-long-name.pdf is a shell command, not a Claude Code input: drop the ! and put it in a CMD: entry (or the handoff tool with kind terminal)'
 
-test('a reply ending with a malformed handoff block sends one reminder naming the problem, and the reply to it is not checked', async ($, on) => {
+test('a reply ending with a malformed handoff block sends one reminder naming the problem, and the reply to it is not checked', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { prompts, settle } = await start($, on)
   await turn($, 't1', 'open the paper', PAPER)
   await settle()
@@ -311,14 +311,14 @@ test('a reply ending with a malformed handoff block sends one reminder naming th
   expect(prompts.length).toBe(1)
 })
 
-test('a named command and a malformed block in one reply send one reminder naming both', async ($, on) => {
+test('a named command and a malformed block in one reply send one reminder naming both', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { prompts, settle } = await start($, on)
   await turn($, 't1', 'next?', `Then /compact.\n\n${PAPER}`)
   await settle()
   expect(prompts).toEqual([handoffReminder({ names: ['compact'], problems: [PAPER_PROBLEM] })])
 })
 
-test('a block reminder that could not be sent says so', async ($, on) => {
+test('a block reminder that could not be sent says so', { options: { handoffReminder: 'prompt' } }, async ($, on) => {
   const { toasts, settle } = await start($, on, [], true)
   await turn($, 't1', 'open the paper', PAPER)
   await settle()
